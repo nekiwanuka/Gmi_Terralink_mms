@@ -4,7 +4,7 @@
 {% block content %}
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
   <h2>{% trans "Sales Orders" %}</h2>
-  {% if user_role in "Owner,Sales" %}
+  {% if "Owner" in user_roles or "Sales" in user_roles %}
   <a href="/sales/new/" class="btn btn-primary">+ {% trans "New Order" %}</a>
   {% endif %}
 </div>

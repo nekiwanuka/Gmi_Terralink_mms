@@ -7,7 +7,7 @@
     <h2>{% trans "Inventory Ledger" %}</h2>
     <p class="muted">{% trans "Warehouse stock is held separately from storefront stock for sales." %}</p>
   </div>
-  {% if user_role in "Owner,Admin,General Manager,Warehouse,Warehouse Manager" %}
+  {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}
   <a href="/inventory/new/" class="btn btn-primary">+ {% trans "Stock Warehouse" %}</a>
   {% endif %}
 </div>
@@ -25,7 +25,7 @@
       <th>{% trans "Product" %}</th><th>{% trans "Category" %}</th><th>{% trans "Brand" %}</th><th>{% trans "Supplier" %}</th><th>{% trans "Unit" %}</th>
       <th>{% trans "Warehouse" %}</th><th>{% trans "Store Front" %}</th><th>{% trans "Total" %}</th><th>{% trans "Status" %}</th>
       <th>{% trans "Reorder" %}</th><th>{% trans "Cost" %}</th><th>{% trans "Price" %}</th>
-      {% if user_role in "Owner,Admin,General Manager,Warehouse,Warehouse Manager" %}<th></th>{% endif %}
+      {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}<th></th>{% endif %}
     </tr>
   </thead>
   <tbody>
@@ -54,7 +54,7 @@
       <td>{{ item.reorder_level }}</td>
       <td>{{ currency_code }} {{ item.unit_cost|floatformat:0 }}</td>
       <td>{{ currency_code }} {{ item.selling_price|floatformat:0 }}</td>
-      {% if user_role in "Owner,Admin,General Manager,Warehouse,Warehouse Manager" %}
+      {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}
       <td><a href="/inventory/{{ item.pk }}/edit/" class="btn btn-secondary btn-sm">{% trans "Edit" %}</a></td>
       {% endif %}
     </tr>

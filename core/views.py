@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from django.contrib import messages
-from django.contrib.auth import login, logout
+from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -13,6 +13,14 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from .access import (
+    ensure_role_permission_groups,
+    get_selected_role_permissions,
+    get_user_primary_role,
+    role_value_set,
+    set_user_role_permissions,
+    user_effective_roles,
+)
 from .decorators import role_required
 from .forms import (
     ClientForm,
@@ -190,38 +198,30 @@ get_profile = _get_profile
 
 
 def _current_user_role(request):
-    if not request.user.is_authenticated:
-        return None
-    if request.user.is_superuser:
-        return UserProfile.ROLE_OWNER
-    try:
-        return request.user.profile.role
-    except AttributeError:
-        return None
+    return get_user_primary_role(request.user)
 
 
-def _effective_notice_roles(user_role):
-    effective_roles = {user_role} if user_role else set()
-    if user_role == UserProfile.ROLE_WAREHOUSE_MANAGER:
-        effective_roles.add(UserProfile.ROLE_WAREHOUSE)
-    if user_role == UserProfile.ROLE_SALES_ATTENDANT:
-        effective_roles.add(UserProfile.ROLE_SALES)
-    if user_role == UserProfile.ROLE_STORE_MANAGER:
-        effective_roles.update({UserProfile.ROLE_SALES, UserProfile.ROLE_OPERATIONS})
-    return effective_roles
+def _current_user_roles(request):
+    return user_effective_roles(request.user)
+
+
+def _effective_notice_roles(user_roles):
+    return set(user_roles)
 
 
 def _can_complete_notice_task(request, task):
     if task.is_done:
         return False
-    user_role = _current_user_role(request)
-    if request.user.is_superuser or user_role in (
-        UserProfile.ROLE_OWNER,
-        UserProfile.ROLE_ADMIN,
-        UserProfile.ROLE_GENERAL_MANAGER,
+    user_roles = _current_user_roles(request)
+    if request.user.is_superuser or user_roles.intersection(
+        {
+            UserProfile.ROLE_OWNER,
+            UserProfile.ROLE_ADMIN,
+            UserProfile.ROLE_GENERAL_MANAGER,
+        }
     ):
         return True
-    return task.target_role in _effective_notice_roles(user_role)
+    return task.target_role in _effective_notice_roles(user_roles)
 
 
 def _build_alerts():
@@ -421,7 +421,14 @@ def switch_currency(request):
 @role_required("Owner")
 def settings_page(request):
     profile = _get_profile()
-    users = UserProfile.objects.select_related("user").order_by("user__username")
+    User = get_user_model()
+    if request.user.is_superuser:
+        ensure_role_permission_groups()
+    users = (
+        UserProfile.objects.select_related("user")
+        .prefetch_related("user__groups")
+        .order_by("user__username")
+    )
     if request.method == "POST":
         act = request.POST.get("action")
         if act == "profile":
@@ -447,17 +454,84 @@ def settings_page(request):
                 profile.logo = request.FILES["logo"]
             profile.save()
             messages.success(request, "Business profile updated.")
-        elif act == "role":
-            uid = request.POST.get("user_id")
+        elif act == "create_user":
+            if not request.user.is_superuser:
+                messages.error(request, "Only the superuser can create users.")
+                return redirect("settings")
+            username = request.POST.get("username", "").strip()
+            email = request.POST.get("email", "").strip()
+            first_name = request.POST.get("first_name", "").strip()
+            last_name = request.POST.get("last_name", "").strip()
+            password = request.POST.get("password", "")
+            password_confirm = request.POST.get("password_confirm", "")
             new_role = request.POST.get("role")
-            if uid and new_role and new_role in dict(UserProfile.ROLE_CHOICES):
-                up = get_object_or_404(UserProfile, pk=uid)
-                up.role = new_role
-                up.save()
-                messages.success(
-                    request, f"Role for {up.user.username} set to {new_role}."
-                )
+            selected_permissions = request.POST.getlist("permissions")
+            if not username or not password:
+                messages.error(request, "Username and password are required.")
+                return redirect("settings")
+            if password != password_confirm:
+                messages.error(request, "Passwords do not match.")
+                return redirect("settings")
+            if User.objects.filter(username__iexact=username).exists():
+                messages.error(request, "A user with that username already exists.")
+                return redirect("settings")
+            if new_role not in role_value_set():
+                messages.error(request, "Choose a valid role.")
+                return redirect("settings")
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+                first_name=first_name,
+                last_name=last_name,
+                is_active=request.POST.get("is_active") == "on",
+                is_staff=request.POST.get("is_staff") == "on",
+            )
+            profile_obj, _created = UserProfile.objects.get_or_create(user=user)
+            profile_obj.role = new_role
+            profile_obj.save(update_fields=["role"])
+            set_user_role_permissions(user, selected_permissions, new_role)
+            messages.success(request, f"User {user.username} created.")
+        elif act == "update_user":
+            if not request.user.is_superuser:
+                messages.error(request, "Only the superuser can update users.")
+                return redirect("settings")
+            user_id = request.POST.get("user_id")
+            new_role = request.POST.get("role")
+            selected_permissions = request.POST.getlist("permissions")
+            if new_role not in role_value_set():
+                messages.error(request, "Choose a valid role.")
+                return redirect("settings")
+            user = get_object_or_404(User, pk=user_id)
+            user.email = request.POST.get("email", "").strip()
+            user.first_name = request.POST.get("first_name", "").strip()
+            user.last_name = request.POST.get("last_name", "").strip()
+            if user == request.user:
+                user.is_active = True
+                user.is_staff = True
+            else:
+                user.is_active = request.POST.get("is_active") == "on"
+                user.is_staff = request.POST.get("is_staff") == "on"
+            user.save(
+                update_fields=[
+                    "email",
+                    "first_name",
+                    "last_name",
+                    "is_active",
+                    "is_staff",
+                ]
+            )
+            profile_obj, _created = UserProfile.objects.get_or_create(user=user)
+            profile_obj.role = new_role
+            profile_obj.save(update_fields=["role"])
+            set_user_role_permissions(user, selected_permissions, new_role)
+            messages.success(request, f"User {user.username} updated.")
         return redirect("settings")
+    for user_profile in users:
+        selected_permissions = get_selected_role_permissions(user_profile.user)
+        user_profile.assigned_role_permissions = sorted(
+            selected_permissions or user_effective_roles(user_profile.user)
+        )
     return render(
         request,
         "settings.html",
@@ -466,6 +540,7 @@ def settings_page(request):
             "currency_choices": BusinessProfile.CURRENCY_CHOICES,
             "users": users,
             "role_choices": UserProfile.ROLE_CHOICES,
+            "can_manage_users": request.user.is_superuser,
         },
     )
 
@@ -502,11 +577,11 @@ def notice_board(request):
     )
     for task in tasks:
         task.can_mark_done = _can_complete_notice_task(request, task)
-    user_role = _current_user_role(request)
+    user_roles = _current_user_roles(request)
     my_open_count = sum(
         1
         for task in tasks
-        if not task.is_done and task.target_role in _effective_notice_roles(user_role)
+        if not task.is_done and task.target_role in _effective_notice_roles(user_roles)
     )
     return render(
         request,

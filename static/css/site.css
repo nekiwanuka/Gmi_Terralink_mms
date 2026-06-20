@@ -367,6 +367,62 @@ input[type="checkbox"], input[type="radio"] { width: auto; }
 .compact-row { display: flex; align-items: center; }
 .checkline { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; }
 .checkline input { width: auto; }
+.toggle-row {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+.user-access-panel {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+}
+.permission-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.permission-grid-compact {
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  min-width: 420px;
+}
+.permission-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: .82rem;
+  line-height: 1.2;
+}
+.permission-option input { width: auto; flex-shrink: 0; }
+.permission-badges {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 180px;
+}
+.user-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  gap: 6px;
+  min-width: 560px;
+  margin-bottom: 8px;
+}
+.user-edit-grid input,
+.user-edit-grid select { width: 100%; padding: 6px 8px; }
+.user-edit-flags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
 
 /* ── Buttons ──────────────────────────────────────────── */
 button {
@@ -562,6 +618,8 @@ table.doc-table tbody tr:nth-child(even) td { background: var(--surface-2); }
   .notice-board-grid { grid-template-columns: 1fr; }
   .report-grid { grid-template-columns: 1fr; }
   .page-header { flex-direction: column; align-items: stretch; }
+  .user-edit-grid { grid-template-columns: 1fr 1fr; min-width: 0; }
+  .permission-grid-compact { min-width: 0; }
 }
 @media (max-width: 720px) {
   /* Keep the sidebar on the left, just narrower with icon-style items */

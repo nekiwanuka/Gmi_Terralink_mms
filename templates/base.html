@@ -36,7 +36,7 @@
     </form>
     <span class="topbar-divider" aria-hidden="true"></span>
     {% if user.is_authenticated %}
-      {% if user_role == "Owner" %}
+      {% if "Owner" in user_roles %}
         <form method="post" action="/settings/currency/" class="currency-switcher">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}" />
@@ -70,29 +70,29 @@
     <a href="/notice-board/" {% if '/notice-board/' in request.path %}class="active"{% endif %}>{% trans "Notice Board" %}</a>
     <a href="{% url 'workflow' %}" {% if request.resolver_match.url_name == 'workflow' %}class="active"{% endif %}>{% trans "Workflow" %}</a>
 
-    {% if user_role in "Owner,Admin,General Manager,Sales,Sales Attendant,Store Manager,Finance" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Sales" in user_roles or "Sales Attendant" in user_roles or "Store Manager" in user_roles or "Finance" in user_roles %}
     <span class="nav-section">{% trans "Sales" %}</span>
     <a href="/quotations/" {% if '/quotations/' in request.path %}class="active"{% endif %}>{% trans "Quotations" %}</a>
     <a href="/sales/new/" {% if request.path == '/sales/new/' %}class="active"{% endif %}>{% trans "POS Terminal" %}</a>
     <a href="/sales/" {% if request.path == '/sales/' %}class="active"{% endif %}>{% trans "Sales History" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager,Finance" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Finance" in user_roles %}
     <span class="nav-section">{% trans "Billing" %}</span>
     <a href="/billing/" {% if '/billing/' in request.path and 'expenses' not in request.path %}class="active"{% endif %}>{% trans "Invoices & Receipts" %}</a>
     <a href="/billing/expenses/" {% if 'expenses' in request.path %}class="active"{% endif %}>{% trans "Expenses" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager,Store Manager" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Store Manager" in user_roles %}
     <span class="nav-section">{% trans "Reports" %}</span>
     <a href="/reports/" {% if '/reports/' in request.path %}class="active"{% endif %}>{% trans "Reports & Analytics" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager,Warehouse,Warehouse Manager,Sales,Sales Attendant,Operations,Store Manager" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles or "Sales" in user_roles or "Sales Attendant" in user_roles or "Operations" in user_roles or "Store Manager" in user_roles %}
     <span class="nav-section">{% trans "Warehouse" %}</span>
     <a href="/inventory/new/" {% if request.path == '/inventory/new/' %}class="active"{% endif %}>{% trans "Stocking Form" %}</a>
     <a href="/inventory/" {% if request.path == '/inventory/' or '/inventory/' in request.path and 'locations' not in request.path and 'transfer' not in request.path and 'adjust' not in request.path and 'movements' not in request.path and 'requests' not in request.path %}class="active"{% endif %}>{% trans "Inventory Ledger" %}</a>
-    {% if user_role in "Owner,Admin,General Manager,Warehouse,Warehouse Manager,Operations" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles or "Operations" in user_roles %}
     <a href="/inventory/locations/" {% if 'locations' in request.path %}class="active"{% endif %}>{% trans "Locations" %}</a>
     <a href="/inventory/transfer/" {% if 'transfer' in request.path %}class="active"{% endif %}>{% trans "Warehouse Transfer" %}</a>
     <a href="/inventory/adjust/" {% if 'adjust' in request.path %}class="active"{% endif %}>{% trans "Adjustments" %}</a>
@@ -102,31 +102,31 @@
     <a href="/inventory/movements/" {% if 'movements' in request.path %}class="active"{% endif %}>{% trans "Movements" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager,Procurement,Finance,Warehouse,Warehouse Manager" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Procurement" in user_roles or "Finance" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}
     <span class="nav-section">{% trans "Procurement" %}</span>
     <a href="/procurement/" {% if '/procurement/' in request.path %}class="active"{% endif %}>{% trans "Purchase Orders" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager,Sales,Sales Attendant,Store Manager,Finance" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Sales" in user_roles or "Sales Attendant" in user_roles or "Store Manager" in user_roles or "Finance" in user_roles %}
     <span class="nav-section">{% trans "Contacts" %}</span>
     <a href="/contacts/clients/" {% if 'contacts/clients' in request.path %}class="active"{% endif %}>{% trans "Clients" %}</a>
     <a href="/contacts/suppliers/" {% if 'contacts/suppliers' in request.path %}class="active"{% endif %}>{% trans "Suppliers" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Operations" %}
+    {% if "Owner" in user_roles or "Operations" in user_roles %}
     <span class="nav-section">{% trans "Mining" %}</span>
     <a href="/mining/" {% if '/mining/' in request.path %}class="active"{% endif %}>{% trans "Production" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Finance,Operations" %}
+    {% if "Owner" in user_roles or "Finance" in user_roles or "Operations" in user_roles %}
     <span class="nav-section">{% trans "Payroll" %}</span>
     <a href="/payroll/" {% if '/payroll/' in request.path %}class="active"{% endif %}>{% trans "Role Pay" %}</a>
     {% endif %}
 
-    {% if user_role in "Owner,Admin,General Manager" %}
+    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles %}
     <span class="nav-section">{% trans "System" %}</span>
     <a href="/settings/" {% if request.resolver_match.url_name == 'settings' %}class="active"{% endif %}>{% trans "Settings" %}</a>
-    {% if user_role in "Owner,Admin" %}
+    {% if user.is_staff %}
     <a href="/admin/">{% trans "Admin Panel" %}</a>
     {% endif %}
     <a href="/api/">{% trans "API Browser" %}</a>

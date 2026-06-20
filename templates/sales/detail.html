@@ -18,7 +18,7 @@
       <tr><th>{% trans "Actual Delivery" %}</th><td>{{ order.actual_delivery_date|default:"—" }}</td></tr>
     </table>
 
-    {% if order.status != 'Delivered' and user_role in "Owner,Warehouse,Sales" %}
+    {% if order.status != 'Delivered' and "Owner" in user_roles or order.status != 'Delivered' and "Warehouse" in user_roles or order.status != 'Delivered' and "Sales" in user_roles %}
     <form method="post" action="/sales/{{ order.pk }}/deliver/" style="margin-top:12px">
       {% csrf_token %}
       <button type="submit" class="btn btn-primary">{% trans "Mark as Delivered" %}</button>
@@ -65,7 +65,7 @@
     <p style="margin-top:12px;color:var(--muted);font-size:.85rem">
       {% trans "This invoice is fully settled. Payment entries are locked and cannot be edited or extended." %}
     </p>
-    {% elif invoice.balance > 0 and user_role in "Owner,Finance" %}
+    {% elif invoice.balance > 0 and "Owner" in user_roles or invoice.balance > 0 and "Finance" in user_roles %}
     <h4 style="margin-top:14px">{% trans "Record Payment" %}</h4>
     <form method="post" action="/sales/pay/{{ invoice.pk }}/" class="inline-form" style="flex-wrap:wrap;gap:6px">
       {% csrf_token %}

@@ -26,7 +26,7 @@
       {% if quote.notes %}<tr><th>{% trans "Notes" %}</th><td>{{ quote.notes|linebreaksbr }}</td></tr>{% endif %}
     </table>
 
-    {% if quote.status != 'Converted' and user_role in "Owner,Sales" %}
+    {% if quote.status != 'Converted' and "Owner" in user_roles or quote.status != 'Converted' and "Sales" in user_roles %}
     <h4 style="margin-top:14px">{% trans "Update Status" %}</h4>
     <form method="post" action="/quotations/{{ quote.pk }}/status/" class="inline-form">
       {% csrf_token %}
@@ -62,7 +62,7 @@
     </table>
   </div>
 
-  {% if quote.is_convertible and user_role in "Owner,Sales,Finance" %}
+  {% if quote.is_convertible and "Owner" in user_roles or quote.is_convertible and "Sales" in user_roles or quote.is_convertible and "Finance" in user_roles %}
   <div class="panel">
     <h3>{% trans "Convert to Sales Order & Invoice" %}</h3>
     <form method="post" action="/quotations/{{ quote.pk }}/convert/">

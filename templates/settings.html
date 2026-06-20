@@ -61,31 +61,134 @@
     </form>
   </div>
 
-  <div class="panel">
-    <h3>{% trans "User Roles" %}</h3>
+  {% if can_manage_users %}
+  <div class="panel form-panel">
+    <h3>{% trans "Create User" %}</h3>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_user" />
+      <div class="form-row">
+        <div>
+          <label class="form-label">{% trans "Username" %}</label>
+          <input name="username" required />
+        </div>
+        <div>
+          <label class="form-label">{% trans "Email" %}</label>
+          <input type="email" name="email" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div>
+          <label class="form-label">{% trans "First Name" %}</label>
+          <input name="first_name" />
+        </div>
+        <div>
+          <label class="form-label">{% trans "Last Name" %}</label>
+          <input name="last_name" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div>
+          <label class="form-label">{% trans "Password" %}</label>
+          <input type="password" name="password" required />
+        </div>
+        <div>
+          <label class="form-label">{% trans "Confirm Password" %}</label>
+          <input type="password" name="password_confirm" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div>
+          <label class="form-label">{% trans "Display Role" %}</label>
+          <select name="role">
+            {% for val, label in role_choices %}
+              <option value="{{ val }}" {% if val == "Sales" %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="toggle-row">
+          <label class="checkline"><input type="checkbox" name="is_active" checked /> {% trans "Active" %}</label>
+          <label class="checkline"><input type="checkbox" name="is_staff" /> {% trans "Admin panel" %}</label>
+        </div>
+      </div>
+      <label class="form-label">{% trans "Permissions" %}</label>
+      <div class="permission-grid">
+        {% for val, label in role_choices %}
+          <label class="permission-option">
+            <input type="checkbox" name="permissions" value="{{ val }}" {% if val == "Sales" %}checked{% endif %} />
+            <span>{{ label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{% trans "Create User" %}</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="panel user-access-panel">
+    <h3>{% trans "Users and Permissions" %}</h3>
     <table>
-      <thead><tr><th>{% trans "Username" %}</th><th>{% trans "Current Role" %}</th><th>{% trans "Change" %}</th></tr></thead>
+      <thead><tr><th>{% trans "User" %}</th><th>{% trans "Display Role" %}</th><th>{% trans "Permissions" %}</th><th>{% trans "Status" %}</th><th>{% trans "Change" %}</th></tr></thead>
       <tbody>
         {% for up in users %}
         <tr>
-          <td>{{ up.user.username }}</td>
+          <td>
+            <strong>{{ up.user.username }}</strong>
+            {% if up.user.email %}<div class="muted">{{ up.user.email }}</div>{% endif %}
+          </td>
           <td><span class="badge badge-green">{{ up.role }}</span></td>
           <td>
+            <div class="permission-badges">
+              {% for permission in up.assigned_role_permissions %}
+                <span class="badge badge-grey">{{ permission }}</span>
+              {% empty %}
+                <span class="muted">{% trans "None" %}</span>
+              {% endfor %}
+            </div>
+          </td>
+          <td>
+            {% if up.user.is_active %}<span class="badge badge-green">{% trans "Active" %}</span>{% else %}<span class="badge badge-red">{% trans "Inactive" %}</span>{% endif %}
+            {% if up.user.is_staff %}<span class="badge badge-yellow">{% trans "Admin panel" %}</span>{% endif %}
+          </td>
+          <td>
+            {% if can_manage_users %}
             <form method="post" class="inline-form">
               {% csrf_token %}
-              <input type="hidden" name="action" value="role" />
-              <input type="hidden" name="user_id" value="{{ up.pk }}" />
-              <select name="role">
+              <input type="hidden" name="action" value="update_user" />
+              <input type="hidden" name="user_id" value="{{ up.user.pk }}" />
+              <div class="user-edit-grid">
+                <input name="email" type="email" value="{{ up.user.email }}" placeholder="{% trans 'Email' %}" />
+                <input name="first_name" value="{{ up.user.first_name }}" placeholder="{% trans 'First name' %}" />
+                <input name="last_name" value="{{ up.user.last_name }}" placeholder="{% trans 'Last name' %}" />
+                <select name="role">
+                  {% for val, label in role_choices %}
+                    <option value="{{ val }}" {% if val == up.role %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="permission-grid permission-grid-compact">
                 {% for val, label in role_choices %}
-                  <option value="{{ val }}" {% if val == up.role %}selected{% endif %}>{{ label }}</option>
+                  <label class="permission-option">
+                    <input type="checkbox" name="permissions" value="{{ val }}" {% if val in up.assigned_role_permissions %}checked{% endif %} />
+                    <span>{{ label }}</span>
+                  </label>
                 {% endfor %}
-              </select>
-              <button type="submit" class="btn btn-primary btn-sm">{% trans "Set" %}</button>
+              </div>
+              <div class="user-edit-flags">
+                <label class="checkline"><input type="checkbox" name="is_active" {% if up.user.is_active %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Active" %}</label>
+                <label class="checkline"><input type="checkbox" name="is_staff" {% if up.user.is_staff %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Admin panel" %}</label>
+                <button type="submit" class="btn btn-primary btn-sm">{% trans "Save" %}</button>
+              </div>
             </form>
+            {% else %}
+              <span class="muted">{% trans "Superuser only" %}</span>
+            {% endif %}
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="3">{% trans "No users found" %}</td></tr>
+        <tr><td colspan="5">{% trans "No users found" %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
