@@ -4,91 +4,116 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h2>{% trans "Point of Sale" %}</h2>
-    <p class="muted">{% trans "Sales are fulfilled from storefront inventory only." %}</p>
+    <h2>{% trans "POS Terminal" %}</h2>
   </div>
   <a href="/inventory/requests/new/" class="btn btn-secondary btn-sm">{% trans "Request Store Stock" %}</a>
 </div>
-<div class="panel pos-panel">
-<form method="post">
+
+<form method="post" id="pos-form" class="pos-form">
   {% csrf_token %}
-  <div class="form-row">
-    <div>
-      <label class="form-label">{% trans "Customer" %}</label>
-      <select name="client" class="form-input">
-        <option value="">{% trans "Walk-in customer" %}</option>
-        {% for c in clients %}
-          <option value="{{ c.pk }}">{{ c.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div>
-      <label class="form-label">{% trans "Payment Method" %}</label>
-      <select name="payment_method">
-        {% for value, label in payment_modes %}<option value="{{ value }}">{% trans label %}</option>{% endfor %}
-      </select>
-    </div>
-  </div>
-  <div class="form-row">
-    <div>
-      <label class="form-label">{% trans "Amount Paid" %} ({{ currency_code }})</label>
-      <input type="number" name="deposit" value="0" min="0" step="0.01" />
-    </div>
-    <div>
-      <label class="form-label">{% trans "Discount" %} ({{ currency_code }})</label>
-      <input type="number" name="discount" id="discount" value="0" min="0" step="0.01" oninput="updateTotals()" />
-    </div>
-    <div>
-      <label class="form-label">{% trans "Tax" %} ({{ currency_code }})</label>
-      <input type="number" name="tax" id="tax" value="0" min="0" step="0.01" oninput="updateTotals()" />
-    </div>
-    <div style="display:flex;align-items:flex-end;gap:8px;padding-bottom:2px">
-      <input type="checkbox" name="allow_no_stock_override" id="override" style="width:auto" />
-      <label for="override" style="font-size:.88rem">{% trans "Allow backorder" %}</label>
-    </div>
-  </div>
+  <div class="pos-workspace">
+    <main class="pos-main">
+      <section class="pos-card">
+        <div class="pos-card-head">
+          <div>
+            <h3>{% trans "Sale" %}</h3>
+            <p class="muted">{% trans "Storefront stock" %}</p>
+          </div>
+          <span class="badge badge-green"><span id="item_count">0</span> {% trans "items" %}</span>
+        </div>
+        <div class="form-row pos-detail-row">
+          <div>
+            <label class="form-label">{% trans "Customer" %}</label>
+            <select name="client" class="form-input">
+              <option value="">{% trans "Walk-in customer" %}</option>
+              {% for c in clients %}
+                <option value="{{ c.pk }}">{{ c.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="form-label">{% trans "Payment Method" %}</label>
+            <select name="payment_method">
+              {% for value, label in payment_modes %}<option value="{{ value }}">{% trans label %}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+      </section>
 
-  <h3 style="margin:14px 0 8px">{% trans "Cart" %}</h3>
-  <table class="lines-table">
-    <thead>
-      <tr><th>#</th><th>{% trans "Product Search / Barcode" %}</th><th>{% trans "Store Stock" %}</th><th>{% trans "Qty" %}</th><th>{% trans "Unit Price" %} ({{ currency_code }})</th><th>{% trans "Line Total" %}</th><th></th></tr>
-    </thead>
-    <tbody id="lines-body">
-      <tr>
-        <td>1</td>
-        <td>
-          <select name="line_0_item" id="item_0" onchange="updateStock(0); updateTotals();" class="form-input">
-            <option value="">— {% trans "select item" %} —</option>
-            {% for item in items %}
-            <option value="{{ item.pk }}" data-stock="{{ item.store_stock }}" data-price="{{ item.selling_price }}">
-              {{ item.sku }}{% if item.barcode %} / {{ item.barcode }}{% endif %} — {{ item.name }}
-            </option>
-            {% endfor %}
-          </select>
-        </td>
-        <td id="stock_0">—</td>
-        <td><input type="number" name="line_0_qty" min="1" value="1" style="width:70px" oninput="updateTotals()" /></td>
-        <td><input type="number" name="line_0_price" step="0.01" min="0" id="price_0" value="0" style="width:110px" oninput="updateTotals()" /></td>
-        <td id="line_total_0">0</td>
-        <td><button type="button" class="btn btn-danger btn-sm" onclick="removeLine(this)">✕</button></td>
-      </tr>
-    </tbody>
-  </table>
-  <button type="button" class="btn btn-secondary btn-sm" id="add-line" onclick="addLine()">+ {% trans "Add Line" %}</button>
+      <section class="pos-card pos-cart-card">
+        <div class="pos-card-head">
+          <h3>{% trans "Cart" %}</h3>
+          <button type="button" class="btn btn-secondary btn-sm" id="add-line">+ {% trans "Add Item" %}</button>
+        </div>
+        <div class="pos-lines" id="lines-body">
+          <div class="pos-line" data-index="0">
+            <div class="pos-line-number">1</div>
+            <div class="pos-product-field">
+              <label class="form-label">{% trans "Product / Barcode" %}</label>
+              <select name="line_0_item" id="item_0" class="form-input line-item">
+                <option value="">{% trans "Select item" %}</option>
+                {% for item in items %}
+                <option value="{{ item.pk }}" data-stock="{{ item.store_stock }}" data-price="{{ item.selling_price }}">
+                  {{ item.sku }}{% if item.barcode %} / {{ item.barcode }}{% endif %} - {{ item.name }}
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="pos-stock-cell">
+              <span>{% trans "Stock" %}</span>
+              <strong class="line-stock" id="stock_0">-</strong>
+            </div>
+            <div class="pos-number-field">
+              <label class="form-label">{% trans "Qty" %}</label>
+              <input type="number" name="line_0_qty" min="1" value="1" class="line-qty" />
+            </div>
+            <div class="pos-number-field">
+              <label class="form-label">{% trans "Price" %}</label>
+              <input type="number" name="line_0_price" step="0.01" min="0" id="price_0" value="0" class="line-price" />
+            </div>
+            <div class="pos-line-total">
+              <span>{% trans "Total" %}</span>
+              <strong>{{ currency_code }} <b id="line_total_0">0</b></strong>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm pos-remove-line" aria-label="{% trans 'Remove item' %}">x</button>
+          </div>
+        </div>
+      </section>
+    </main>
 
-  <div class="pos-summary">
-    <div><span>{% trans "Subtotal" %}</span><strong>{{ currency_code }} <b id="subtotal">0</b></strong></div>
-    <div><span>{% trans "Discount" %}</span><strong>{{ currency_code }} <b id="discount_total">0</b></strong></div>
-    <div><span>{% trans "Tax" %}</span><strong>{{ currency_code }} <b id="tax_total">0</b></strong></div>
-    <div class="summary-total"><span>{% trans "Total" %}</span><strong>{{ currency_code }} <b id="grand_total">0</b></strong></div>
-  </div>
-
-  <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{% trans "Complete Sale & Generate Receipt" %}</button>
-    <a href="/sales/" class="btn btn-secondary">{% trans "Cancel" %}</a>
+    <aside class="pos-checkout">
+      <section class="pos-card pos-checkout-card">
+        <h3>{% trans "Checkout" %}</h3>
+        <div class="pos-money-fields">
+          <div>
+            <label class="form-label">{% trans "Amount Paid" %} ({{ currency_code }})</label>
+            <input type="number" name="deposit" id="deposit" value="0" min="0" step="0.01" />
+          </div>
+          <div>
+            <label class="form-label">{% trans "Discount" %} ({{ currency_code }})</label>
+            <input type="number" name="discount" id="discount" value="0" min="0" step="0.01" />
+          </div>
+          <div>
+            <label class="form-label">{% trans "Tax" %} ({{ currency_code }})</label>
+            <input type="number" name="tax" id="tax" value="0" min="0" step="0.01" />
+          </div>
+        </div>
+        <label class="checkline pos-backorder"><input type="checkbox" name="allow_no_stock_override" id="override" /> {% trans "Allow backorder" %}</label>
+        <div class="pos-summary">
+          <div><span>{% trans "Subtotal" %}</span><strong>{{ currency_code }} <b id="subtotal">0</b></strong></div>
+          <div><span>{% trans "Discount" %}</span><strong>{{ currency_code }} <b id="discount_total">0</b></strong></div>
+          <div><span>{% trans "Tax" %}</span><strong>{{ currency_code }} <b id="tax_total">0</b></strong></div>
+          <div class="summary-total"><span>{% trans "Total" %}</span><strong>{{ currency_code }} <b id="grand_total">0</b></strong></div>
+          <div><span id="balance_label">{% trans "Balance Due" %}</span><strong>{{ currency_code }} <b id="balance_due">0</b></strong></div>
+        </div>
+        <div class="pos-actions">
+          <button type="submit" class="btn btn-primary">{% trans "Complete Sale" %}</button>
+          <a href="/sales/" class="btn btn-secondary">{% trans "Cancel" %}</a>
+        </div>
+      </section>
+    </aside>
   </div>
 </form>
-</div>
 {% endblock %}
 {% block extra_js %}
 <script>
@@ -97,24 +122,17 @@ const itemData = {
   {{ item.pk }}: { stock: {{ item.store_stock }}, price: "{{ item.selling_price }}" },
   {% endfor %}
 };
-const itemOptions = `<option value="">— {% trans "select item" %} —</option>` +
+const itemOptions = `<option value="">{% trans "Select item" %}</option>` +
   [{% for item in items %}
-    `<option value="{{ item.pk }}" data-stock="{{ item.store_stock }}" data-price="{{ item.selling_price }}">{{ item.sku }}{% if item.barcode %} / {{ item.barcode }}{% endif %} — {{ item.name|escapejs }}</option>`,
+    `<option value="{{ item.pk }}" data-stock="{{ item.store_stock }}" data-price="{{ item.selling_price }}">{{ item.sku }}{% if item.barcode %} / {{ item.barcode }}{% endif %} - {{ item.name|escapejs }}</option>`,
   {% endfor %}].join('');
 
-let lineCount = 1;
+const moneyLabel = "{{ currency_code }}";
+const balanceDueText = "{% trans 'Balance Due' %}";
+const changeText = "{% trans 'Change' %}";
 
-function updateStock(idx) {
-  const sel = document.getElementById(`item_${idx}`);
-  const pk = sel.value;
-  const stockEl = document.getElementById(`stock_${idx}`);
-  const priceEl = document.getElementById(`price_${idx}`);
-  if (pk && itemData[pk]) {
-    stockEl.textContent = itemData[pk].stock;
-    priceEl.value = itemData[pk].price;
-  } else {
-    stockEl.textContent = "—";
-  }
+function posLines() {
+  return Array.from(document.querySelectorAll('#lines-body .pos-line'));
 }
 
 function numberValue(selector) {
@@ -122,46 +140,120 @@ function numberValue(selector) {
   return Number.isFinite(value) ? value : 0;
 }
 
+function rowNumberValue(row, selector) {
+  const value = parseFloat(row.querySelector(selector)?.value || '0');
+  return Number.isFinite(value) ? value : 0;
+}
+
+function updateStock(row) {
+  const sel = row.querySelector('.line-item');
+  const pk = sel.value;
+  const stockEl = row.querySelector('.line-stock');
+  const priceEl = row.querySelector('.line-price');
+  if (pk && itemData[pk]) {
+    stockEl.textContent = itemData[pk].stock;
+    priceEl.value = itemData[pk].price;
+  } else {
+    stockEl.textContent = "-";
+  }
+}
+
+function buildLine() {
+  const row = document.createElement('div');
+  row.className = 'pos-line';
+  row.innerHTML = `
+    <div class="pos-line-number">1</div>
+    <div class="pos-product-field">
+      <label class="form-label">{% trans "Product / Barcode" %}</label>
+      <select class="form-input line-item">${itemOptions}</select>
+    </div>
+    <div class="pos-stock-cell"><span>{% trans "Stock" %}</span><strong class="line-stock">-</strong></div>
+    <div class="pos-number-field"><label class="form-label">{% trans "Qty" %}</label><input type="number" min="1" value="1" class="line-qty" /></div>
+    <div class="pos-number-field"><label class="form-label">{% trans "Price" %}</label><input type="number" step="0.01" min="0" value="0" class="line-price" /></div>
+    <div class="pos-line-total"><span>{% trans "Total" %}</span><strong>${moneyLabel} <b>0</b></strong></div>
+    <button type="button" class="btn btn-danger btn-sm pos-remove-line" aria-label="{% trans 'Remove item' %}">x</button>
+  `;
+  return row;
+}
+
+function reindexLines() {
+  posLines().forEach((row, index) => {
+    row.dataset.index = index;
+    row.querySelector('.pos-line-number').textContent = index + 1;
+    const item = row.querySelector('.line-item');
+    const stock = row.querySelector('.line-stock');
+    const qty = row.querySelector('.line-qty');
+    const price = row.querySelector('.line-price');
+    const total = row.querySelector('.pos-line-total b');
+    item.name = `line_${index}_item`;
+    item.id = `item_${index}`;
+    stock.id = `stock_${index}`;
+    qty.name = `line_${index}_qty`;
+    price.name = `line_${index}_price`;
+    price.id = `price_${index}`;
+    total.id = `line_total_${index}`;
+  });
+}
+
 function updateTotals() {
   let subtotal = 0;
-  document.querySelectorAll('#lines-body tr').forEach((row) => {
-    const qty = parseFloat(row.querySelector('input[name$="_qty"]')?.value || '0') || 0;
-    const price = parseFloat(row.querySelector('input[name$="_price"]')?.value || '0') || 0;
+  let itemCount = 0;
+  posLines().forEach((row) => {
+    const qty = rowNumberValue(row, '.line-qty');
+    const price = rowNumberValue(row, '.line-price');
     const total = qty * price;
     subtotal += total;
-    const totalCell = row.querySelector('td[id^="line_total_"]');
+    if (row.querySelector('.line-item')?.value) itemCount += qty;
+    const totalCell = row.querySelector('.pos-line-total b');
     if (totalCell) totalCell.textContent = total.toFixed(0);
   });
   const discount = numberValue('#discount');
   const tax = numberValue('#tax');
+  const deposit = numberValue('#deposit');
+  const grandTotal = Math.max(0, subtotal - discount + tax);
+  const balance = grandTotal - deposit;
   document.getElementById('subtotal').textContent = subtotal.toFixed(0);
   document.getElementById('discount_total').textContent = discount.toFixed(0);
   document.getElementById('tax_total').textContent = tax.toFixed(0);
-  document.getElementById('grand_total').textContent = Math.max(0, subtotal - discount + tax).toFixed(0);
+  document.getElementById('grand_total').textContent = grandTotal.toFixed(0);
+  document.getElementById('balance_label').textContent = balance > 0 ? balanceDueText : changeText;
+  document.getElementById('balance_due').textContent = Math.abs(balance).toFixed(0);
+  document.getElementById('item_count').textContent = itemCount.toFixed(0);
 }
 
 function addLine() {
   const tbody = document.getElementById('lines-body');
-  const idx = lineCount++;
-  const tr = document.createElement('tr');
-  tr.innerHTML = `
-    <td>${idx + 1}</td>
-    <td><select name="line_${idx}_item" id="item_${idx}" onchange="updateStock(${idx}); updateTotals();" class="form-input">${itemOptions}</select></td>
-    <td id="stock_${idx}">—</td>
-    <td><input type="number" name="line_${idx}_qty" min="1" value="1" style="width:70px" oninput="updateTotals()" /></td>
-    <td><input type="number" name="line_${idx}_price" step="0.01" min="0" id="price_${idx}" value="0" style="width:110px" oninput="updateTotals()" /></td>
-    <td id="line_total_${idx}">0</td>
-    <td><button type="button" class="btn btn-danger btn-sm" onclick="removeLine(this)">✕</button></td>
-  `;
-  tbody.appendChild(tr);
-}
-
-function removeLine(btn) {
-  if (document.querySelectorAll('#lines-body tr').length > 1)
-    btn.closest('tr').remove();
+  tbody.appendChild(buildLine());
+  reindexLines();
   updateTotals();
 }
 
+document.getElementById('add-line').addEventListener('click', addLine);
+document.getElementById('lines-body').addEventListener('change', (event) => {
+  if (event.target.classList.contains('line-item')) {
+    updateStock(event.target.closest('.pos-line'));
+    updateTotals();
+  }
+});
+document.getElementById('lines-body').addEventListener('input', (event) => {
+  if (event.target.classList.contains('line-qty') || event.target.classList.contains('line-price')) {
+    updateTotals();
+  }
+});
+document.getElementById('lines-body').addEventListener('click', (event) => {
+  if (!event.target.classList.contains('pos-remove-line')) return;
+  const rows = posLines();
+  if (rows.length > 1) {
+    event.target.closest('.pos-line').remove();
+    reindexLines();
+  }
+  updateTotals();
+});
+['deposit', 'discount', 'tax'].forEach((id) => {
+  document.getElementById(id).addEventListener('input', updateTotals);
+});
+
+reindexLines();
 updateTotals();
 </script>
 {% endblock %}
