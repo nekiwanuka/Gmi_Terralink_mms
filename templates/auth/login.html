@@ -4,8 +4,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% trans "Sign in" %} - {% trans "GMI Inventory" %}</title>
-  <link rel="stylesheet" href="/static/css/site.css" />
+  <title>{% trans "Sign in" %} - {{ profile.business_name|default:"Business Management System" }}</title>
+  <link rel="stylesheet" href="/static/css/site.css?v=theme-3" />
+  {% include "theme_variables.html" %}
 </head>
 <body>
   <div class="auth-shell">
@@ -59,8 +60,8 @@
         <span>Email: <a href="mailto:gmiterralinkinfo@gmail.com">gmiterralinkinfo@gmail.com</a> &middot; <a href="https://www.gmi-terralink.com" target="_blank" rel="noopener">www.gmi-terralink.com</a></span>
       </div>
       <div>
-        <strong>{% trans "System designed, managed and hosted by Devtown Technologies" %}</strong>
-        <span><a href="https://www.devtownhosting.com" target="_blank" rel="noopener">www.devtownhosting.com</a> &middot; Tel: +256 784 509 809</span>
+        <strong>Powered by Devtown Technologies</strong>
+        <span>Contact +256703145493</span>
       </div>
     </footer>
   </div>

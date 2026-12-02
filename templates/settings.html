@@ -48,6 +48,29 @@
       </div>
       <div class="form-row">
         <div>
+          <label class="form-label" for="theme-color">{% trans "Theme color" %}</label>
+          <input id="theme-color" type="color" name="theme_color" value="{{ profile.theme_color }}" />
+          <small>{% trans "Buttons, links, and highlights." %}</small>
+        </div>
+        <div>
+          <label class="form-label" for="dashboard-color">{% trans "Dashboard background" %}</label>
+          <input id="dashboard-color" type="color" name="dashboard_color" value="{{ profile.dashboard_color }}" />
+        </div>
+        <div>
+          <label class="form-label" for="workspace-color">{% trans "Workspace background" %}</label>
+          <input id="workspace-color" type="color" name="workspace_color" value="{{ profile.workspace_color }}" />
+        </div>
+        <div>
+          <label class="form-label" for="sidebar-color">{% trans "Sidebar color" %}</label>
+          <input id="sidebar-color" type="color" name="sidebar_color" value="{{ profile.sidebar_color }}" />
+        </div>
+        <div>
+          <label class="form-label" for="text-color">{% trans "Text color" %}</label>
+          <input id="text-color" type="color" name="text_color" value="{{ profile.text_color }}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div>
           <label class="form-label">{% trans "Logo" %}</label>
           <input type="file" name="logo" accept="image/*" />
           {% if profile_logo_url %}

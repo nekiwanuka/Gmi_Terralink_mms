@@ -1,0 +1,14 @@
+<style>
+  :root {
+    --brand-color: {{ profile.theme_color|default:'#c9a227' }};
+    --dashboard-color: {{ profile.dashboard_color|default:'#f5f4ef' }};
+    --workspace-color: {{ profile.workspace_color|default:'#f5f4ef' }};
+    --sidebar-color: {{ profile.sidebar_color|default:'#0d0d0f' }};
+    --sidebar-ink: {{ sidebar_ink|default:'#cfc9b8' }};
+    --text-color: {{ profile.text_color|default:'#15171a' }};
+    --dark-dashboard-color: {% if profile.dashboard_color == '#f5f4ef' %}#0f1720{% else %}{{ profile.dashboard_color|default:'#0f1720' }}{% endif %};
+    --dark-workspace-color: {% if profile.workspace_color == '#f5f4ef' %}#0f1720{% else %}{{ profile.workspace_color|default:'#0f1720' }}{% endif %};
+    --dark-sidebar-color: {% if profile.sidebar_color == '#0d0d0f' %}#131b24{% else %}{{ profile.sidebar_color|default:'#131b24' }}{% endif %};
+    --dark-text-color: {% if profile.text_color == '#15171a' %}#e8eef3{% else %}{{ profile.text_color|default:'#e8eef3' }}{% endif %};
+  }
+</style>

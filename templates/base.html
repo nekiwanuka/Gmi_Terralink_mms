@@ -4,22 +4,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}{% trans "GMI Inventory System" %}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/css/site.css" />
+  <title>{% block title %}{{ profile.business_name|default:"Business Management System" }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/site.css?v=theme-3" />
+  {% include "theme_variables.html" %}
   {% block extra_head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 
 <header class="topbar">
   <div class="brand">
     {% if profile_logo_url %}
       <img src="{{ profile_logo_url }}" alt="Logo" class="logo" />
     {% else %}
-      <div class="logo" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0d0d0f,#c9a227);color:#fff;font-weight:700;border:0">G</div>
+      <div class="logo" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0d0d0f,var(--primary));color:#fff;font-weight:700;border:0">G</div>
     {% endif %}
     <div class="brand-text">
-      <h1>{% trans "GMI Inventory" %}</h1>
-      <p>{{ profile.business_name|default:"GMI TERRALINK" }}{% if profile.business_phone %} · {{ profile.business_phone }}{% endif %}</p>
+      <h1>{{ profile.business_name|default:"Business Management System" }}</h1>
+      <p>Powered by Devtown Technologies &middot; Contact +256703145493</p>
     </div>
   </div>
   <div class="topbar-right">
@@ -129,7 +130,6 @@
     {% if user.is_staff %}
     <a href="/admin/">{% trans "Admin Panel" %}</a>
     {% endif %}
-    <a href="/api/">{% trans "API Browser" %}</a>
     {% endif %}
   </nav>
 

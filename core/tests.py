@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from .access import set_user_role_permissions, user_effective_roles
 from .models import (
+    BusinessProfile,
     InventoryItem,
     PurchaseOrder,
     PurchaseOrderLine,
@@ -15,6 +16,49 @@ from .models import (
     split_purchase_order_line,
     update_purchase_order_split_quantity,
 )
+
+
+class ThemeColorSettingsTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_superuser(
+            username="theme-owner", password="test-password"
+        )
+        self.client.force_login(user)
+
+    def test_theme_colors_are_saved_and_rendered_on_dashboard(self):
+        response = self.client.post(
+            "/settings/",
+            {
+                "action": "profile",
+                "theme_color": "#2A6DC0",
+                "dashboard_color": "#E5F0FF",
+                "workspace_color": "#F0F4FA",
+                "sidebar_color": "#F5F5F5",
+                "text_color": "#123456",
+            },
+        )
+
+        self.assertRedirects(response, "/settings/")
+        profile = BusinessProfile.objects.get(pk=1)
+        self.assertEqual(profile.theme_color, "#2a6dc0")
+        self.assertEqual(profile.dashboard_color, "#e5f0ff")
+        self.assertEqual(profile.workspace_color, "#f0f4fa")
+        self.assertEqual(profile.sidebar_color, "#f5f5f5")
+        self.assertEqual(profile.text_color, "#123456")
+        settings_page = self.client.get("/settings/")
+        self.assertContains(settings_page, 'name="theme_color" value="#2a6dc0"')
+        self.assertContains(settings_page, 'name="text_color" value="#123456"')
+        dashboard = self.client.get("/")
+        self.assertContains(dashboard, "--brand-color: #2a6dc0")
+        self.assertContains(dashboard, "--dashboard-color: #e5f0ff")
+        self.assertContains(dashboard, "--workspace-color: #f0f4fa")
+        self.assertContains(dashboard, "--sidebar-ink: #15171a")
+        self.assertContains(dashboard, 'class="dashboard-page"')
+
+    def test_invalid_theme_color_is_rejected(self):
+        self.client.post("/settings/", {"action": "profile", "sidebar_color": "red;"})
+
+        self.assertEqual(BusinessProfile.objects.get(pk=1).sidebar_color, "#0d0d0f")
 
 
 class PurchaseOrderSplitTests(TestCase):

@@ -1,4 +1,5 @@
 from decimal import Decimal
+import re
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
@@ -450,6 +451,19 @@ def settings_page(request):
             currency_code = request.POST.get("currency_code", profile.currency_code)
             if currency_code in dict(BusinessProfile.CURRENCY_CHOICES):
                 profile.currency_code = currency_code
+            color_fields = (
+                "theme_color", "dashboard_color", "workspace_color",
+                "sidebar_color", "text_color",
+            )
+            colors = {
+                field: request.POST.get(field, getattr(profile, field))
+                for field in color_fields
+            }
+            if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in colors.values()):
+                messages.error(request, "Choose valid six-digit colors.")
+                return redirect("settings")
+            for field, color in colors.items():
+                setattr(profile, field, color.lower())
             if request.FILES.get("logo"):
                 profile.logo = request.FILES["logo"]
             profile.save()

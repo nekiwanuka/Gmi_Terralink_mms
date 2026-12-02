@@ -9,6 +9,12 @@ def gmi_context(request):
     """Inject business profile and current user role into every template."""
     profile = BusinessProfile.objects.filter(id=1).first()
     currency_code = profile.currency_code if profile else BusinessProfile.CURRENCY_UGX
+    sidebar_ink = "#cfc9b8"
+    if profile:
+        channels = [int(profile.sidebar_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        luminance = sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+        sidebar_ink = "#15171a" if luminance >= 0.42 else "#f2f5f8"
     profile_logo_url = None
     if profile and profile.logo:
         try:
@@ -24,6 +30,7 @@ def gmi_context(request):
     return {
         "profile": profile,
         "profile_logo_url": profile_logo_url,
+        "sidebar_ink": sidebar_ink,
         "user_role": user_role,
         "user_roles": user_roles,
         "currency_code": currency_code,

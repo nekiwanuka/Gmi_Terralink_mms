@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models, transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -48,6 +49,15 @@ class BusinessProfile(models.Model):
     currency_code = models.CharField(
         max_length=3, choices=CURRENCY_CHOICES, default=CURRENCY_UGX
     )
+    theme_color = models.CharField(
+        max_length=7,
+        default="#c9a227",
+        validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$", "Enter a six-digit hex color.")],
+    )
+    dashboard_color = models.CharField(max_length=7, default="#f5f4ef", validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$")])
+    workspace_color = models.CharField(max_length=7, default="#f5f4ef", validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$")])
+    sidebar_color = models.CharField(max_length=7, default="#0d0d0f", validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$")])
+    text_color = models.CharField(max_length=7, default="#15171a", validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$")])
     logo = models.ImageField(upload_to="logos/", blank=True, null=True)
 
     def __str__(self):
