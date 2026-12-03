@@ -440,6 +440,32 @@ def settings_page(request):
         .prefetch_related("user__groups")
         .order_by("user__username")
     )
+    if not can_manage_admins:
+        users = users.exclude(
+            Q(user__is_superuser=True)
+            | Q(role=UserProfile.ROLE_ADMIN)
+            | Q(user__groups__name=UserProfile.ROLE_ADMIN)
+        )
+    search_query = request.GET.get("q", "").strip()
+    role_filter = request.GET.get("role", "").strip()
+    status_filter = request.GET.get("status", "").strip()
+    if search_query:
+        users = users.filter(
+            Q(user__username__icontains=search_query)
+            | Q(user__first_name__icontains=search_query)
+            | Q(user__last_name__icontains=search_query)
+            | Q(user__email__icontains=search_query)
+        )
+    if role_filter in role_value_set():
+        if role_filter == UserProfile.ROLE_ADMIN and not can_manage_admins:
+            users = users.none()
+        else:
+            users = users.filter(role=role_filter)
+    if status_filter == "active":
+        users = users.filter(user__is_active=True)
+    elif status_filter == "inactive":
+        users = users.filter(user__is_active=False)
+    users = users.distinct()
     if request.method == "POST":
         act = request.POST.get("action")
         if act == "profile":
@@ -572,9 +598,7 @@ def settings_page(request):
         return redirect("settings")
     for user_profile in users:
         selected_permissions = get_selected_role_permissions(user_profile.user)
-        user_profile.assigned_role_permissions = sorted(
-            selected_permissions or user_effective_roles(user_profile.user)
-        )
+        user_profile.assigned_role_permissions = sorted(selected_permissions or {user_profile.role})
         user_profile.can_edit = can_manage_users and (
             can_manage_admins or not (
                 user_profile.user.is_superuser
@@ -596,6 +620,9 @@ def settings_page(request):
             ),
             "can_manage_users": can_manage_users,
             "can_manage_admins": can_manage_admins,
+            "search_query": search_query,
+            "role_filter": role_filter,
+            "status_filter": status_filter,
         },
     )
 

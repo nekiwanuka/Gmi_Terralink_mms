@@ -150,69 +150,61 @@
   {% endif %}
 
   <div class="panel user-access-panel">
-    <h3>{% trans "Users and Permissions" %}</h3>
-    <table>
-      <thead><tr><th>{% trans "User" %}</th><th>{% trans "Display Role" %}</th><th>{% trans "Permissions" %}</th><th>{% trans "Status" %}</th><th>{% trans "Change" %}</th></tr></thead>
-      <tbody>
-        {% for up in users %}
-        <tr>
-          <td>
-            <strong>{{ up.user.username }}</strong>
-            {% if up.user.email %}<div class="muted">{{ up.user.email }}</div>{% endif %}
-          </td>
-          <td><span class="badge badge-green">{{ up.role }}</span></td>
-          <td>
-            <div class="permission-badges">
-              {% for permission in up.assigned_role_permissions %}
-                <span class="badge badge-grey">{{ permission }}</span>
-              {% empty %}
-                <span class="muted">{% trans "None" %}</span>
-              {% endfor %}
+    <div class="user-list-heading">
+      <div>
+        <h3>{% trans "Users and Permissions" %}</h3>
+        <p class="muted">{{ users|length }} {% trans "users shown" %}</p>
+      </div>
+    </div>
+    <form method="get" class="user-list-filters" aria-label="{% trans 'Filter users' %}">
+      <div><label class="form-label" for="user-search">{% trans "Search users" %}</label><input id="user-search" name="q" type="search" value="{{ search_query }}" placeholder="{% trans 'Name, username, or email' %}" /></div>
+      <div><label class="form-label" for="user-role-filter">{% trans "Role" %}</label><select id="user-role-filter" name="role"><option value="">{% trans "All roles" %}</option>{% for val, label in role_choices %}<option value="{{ val }}" {% if role_filter == val %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label class="form-label" for="user-status-filter">{% trans "Status" %}</label><select id="user-status-filter" name="status"><option value="">{% trans "All statuses" %}</option><option value="active" {% if status_filter == 'active' %}selected{% endif %}>{% trans "Active" %}</option><option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>{% trans "Inactive" %}</option></select></div>
+      <button type="submit" class="btn btn-primary btn-sm">{% trans "Filter" %}</button>
+      {% if search_query or role_filter or status_filter %}<a href="{% url 'settings' %}#user-list" class="btn btn-secondary btn-sm">{% trans "Clear" %}</a>{% endif %}
+    </form>
+    <div class="user-list" id="user-list">
+      {% for up in users %}
+      <article class="user-list-item">
+        <div class="user-list-summary">
+          <div class="user-identity">
+            <strong>{{ up.user.get_full_name|default:up.user.username }}</strong>
+            <span class="muted">@{{ up.user.username }}{% if up.user.email %} · {{ up.user.email }}{% endif %}</span>
+          </div>
+          <span class="badge badge-grey">{{ up.role }}</span>
+          <span class="badge {% if up.user.is_active %}badge-green{% else %}badge-red{% endif %}">{% if up.user.is_active %}{% trans "Active" %}{% else %}{% trans "Inactive" %}{% endif %}</span>
+          {% if up.user.is_superuser %}<span class="badge badge-yellow">{% trans "Admin panel" %}</span>{% endif %}
+        </div>
+        <div class="user-list-permissions"><span class="muted">{% trans "Permissions" %}:</span>
+          {% for permission in up.assigned_role_permissions %}<span class="badge badge-grey">{{ permission }}</span>{% endfor %}
+        </div>
+        {% if up.can_edit %}
+        <details class="user-edit-details">
+          <summary>{% trans "Edit user" %}</summary>
+          <form method="post" class="user-edit-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_user" />
+            <input type="hidden" name="user_id" value="{{ up.user.pk }}" />
+            <div class="user-edit-grid">
+              <div><label class="form-label" for="user-email-{{ up.pk }}">{% trans "Email" %}</label><input id="user-email-{{ up.pk }}" name="email" type="email" value="{{ up.user.email }}" /></div>
+              <div><label class="form-label" for="user-first-{{ up.pk }}">{% trans "First name" %}</label><input id="user-first-{{ up.pk }}" name="first_name" value="{{ up.user.first_name }}" /></div>
+              <div><label class="form-label" for="user-last-{{ up.pk }}">{% trans "Last name" %}</label><input id="user-last-{{ up.pk }}" name="last_name" value="{{ up.user.last_name }}" /></div>
+              <div><label class="form-label" for="user-role-{{ up.pk }}">{% trans "Display role" %}</label><select id="user-role-{{ up.pk }}" name="role">{% for val, label in role_choices %}<option value="{{ val }}" {% if val == up.role %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
             </div>
-          </td>
-          <td>
-            {% if up.user.is_active %}<span class="badge badge-green">{% trans "Active" %}</span>{% else %}<span class="badge badge-red">{% trans "Inactive" %}</span>{% endif %}
-            {% if up.user.is_superuser %}<span class="badge badge-yellow">{% trans "Admin panel" %}</span>{% endif %}
-          </td>
-          <td>
-            {% if up.can_edit %}
-            <form method="post" class="inline-form">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="update_user" />
-              <input type="hidden" name="user_id" value="{{ up.user.pk }}" />
-              <div class="user-edit-grid">
-                <input name="email" type="email" value="{{ up.user.email }}" placeholder="{% trans 'Email' %}" />
-                <input name="first_name" value="{{ up.user.first_name }}" placeholder="{% trans 'First name' %}" />
-                <input name="last_name" value="{{ up.user.last_name }}" placeholder="{% trans 'Last name' %}" />
-                <select name="role">
-                  {% for val, label in role_choices %}
-                    <option value="{{ val }}" {% if val == up.role %}selected{% endif %}>{{ label }}</option>
-                  {% endfor %}
-                </select>
-              </div>
-              <div class="permission-grid permission-grid-compact">
-                {% for val, label in role_choices %}
-                  <label class="permission-option">
-                    <input type="checkbox" name="permissions" value="{{ val }}" {% if val in up.assigned_role_permissions %}checked{% endif %} />
-                    <span>{{ label }}</span>
-                  </label>
-                {% endfor %}
-              </div>
-              <div class="user-edit-flags">
-                <label class="checkline"><input type="checkbox" name="is_active" {% if up.user.is_active %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Active" %}</label>
-                <button type="submit" class="btn btn-primary btn-sm">{% trans "Save" %}</button>
-              </div>
-            </form>
-            {% else %}
-              <span class="muted">{% trans "Admin only" %}</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="5">{% trans "No users found" %}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+            <label class="form-label">{% trans "Permissions" %}</label>
+            <div class="permission-grid permission-grid-compact">
+              {% for val, label in role_choices %}<label class="permission-option"><input type="checkbox" name="permissions" value="{{ val }}" {% if val in up.assigned_role_permissions %}checked{% endif %} /><span>{{ label }}</span></label>{% endfor %}
+            </div>
+            <div class="user-edit-flags">
+              <label class="checkline"><input type="checkbox" name="is_active" {% if up.user.is_active %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Active" %}</label>
+              <button type="submit" class="btn btn-primary btn-sm">{% trans "Save changes" %}</button>
+            </div>
+          </form>
+        </details>
+        {% endif %}
+      </article>
+      {% empty %}<p class="muted user-list-empty">{% trans "No users match these filters." %}</p>{% endfor %}
+    </div>
   </div>
 
 </div>

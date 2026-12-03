@@ -5,15 +5,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% trans "Sign in" %} - {{ profile.business_name|default:"Business Management System" }}</title>
-  <link rel="stylesheet" href="/static/css/site.css?v=stock-1" />
+  <link rel="stylesheet" href="/static/css/site.css?v=site-4" />
   {% include "theme_variables.html" %}
 </head>
 <body>
   <div class="auth-shell">
     <aside class="auth-hero">
-      <div class="auth-mark">GMI</div>
-      <p class="auth-kicker">GMI Terralink</p>
-      <h1>{% trans "Mining Inventory" %}<br/>&amp; {% trans "Management System" %}</h1>
+      {% if profile_logo_url %}<img src="{{ profile_logo_url }}" alt="{{ profile.business_name }}" class="auth-mark auth-mark-image" />{% else %}<div class="auth-mark">{{ profile.business_name|default:'B'|first|upper }}</div>{% endif %}
+      <p class="auth-kicker">{% trans "Business workspace" %}</p>
+      <h1>{{ profile.business_name|default:"Business Management System" }}</h1>
+      <p class="auth-system-name">{% trans "Inventory & Management System" %}</p>
       <p>{% trans "Unified control for procurement, stock, sales, finance, payroll, mining operations and traceable business documents." %}</p>
       <div class="auth-metrics">
         <span><strong>24/7</strong> {% trans "operational access" %}</span>
@@ -36,7 +37,7 @@
         </form>
         <p class="auth-kicker auth-kicker-dark">{% trans "Authorized Access" %}</p>
         <h2>{% trans "Welcome back" %}</h2>
-        <p class="auth-sub">{% trans "Sign in to continue to the GMI Terralink workspace." %}</p>
+        <p class="auth-sub">{% trans "Sign in to continue to" %} {{ profile.business_name|default:"your business workspace" }}.</p>
 
         {% if messages %}
           {% for m in messages %}<div class="msg {% if m.tags == 'error' %}msg-error{% endif %}">{{ m }}</div>{% endfor %}
@@ -55,9 +56,10 @@
     <footer class="auth-footer">
       <div>
         <strong>{% trans "Contact" %}</strong>
-        <span>Hamdeen Lwanga Close, Mitala Road &middot; Lower Residence, Plot 10/12, Muyenga, Kampala</span>
-        <span>Tel: +256 768 049 940 &middot; CN: +86 177 0195 4464</span>
-        <span>Email: <a href="mailto:gmiterralinkinfo@gmail.com">gmiterralinkinfo@gmail.com</a> &middot; <a href="https://www.gmi-terralink.com" target="_blank" rel="noopener">www.gmi-terralink.com</a></span>
+        {% if profile.business_address %}<span>{{ profile.business_address|linebreaksbr }}</span>{% endif %}
+        {% if profile.business_phone %}<span>{% trans "Tel" %}: {{ profile.business_phone }}</span>{% endif %}
+        {% if profile.business_email %}<span>{% trans "Email" %}: <a href="mailto:{{ profile.business_email }}">{{ profile.business_email }}</a></span>{% endif %}
+        {% if profile.business_website %}<span>{{ profile.business_website }}</span>{% endif %}
       </div>
       <div>
         <strong>Powered by Devtown Technologies</strong>

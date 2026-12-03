@@ -77,6 +77,28 @@ class ThemeColorSettingsTests(TestCase):
 
         self.assertEqual(BusinessProfile.objects.get(pk=1).sidebar_color, "#0d0d0f")
 
+    def test_login_uses_configured_business_identity_and_theme(self):
+        profile, _created = BusinessProfile.objects.get_or_create(pk=1)
+        profile.business_name = "Citi Scape Supplies"
+        profile.business_address = "Kampala Central"
+        profile.business_phone = "+256700000001"
+        profile.business_email = "hello@citiscape.example"
+        profile.business_website = "citiscape.example"
+        profile.theme_color = "#265dc9"
+        profile.save()
+        self.client.logout()
+
+        login_page = self.client.get("/login/")
+        self.assertContains(login_page, "Citi Scape Supplies", count=3)
+        self.assertContains(login_page, "--brand-color: #265dc9")
+        self.assertContains(login_page, "/static/css/site.css?v=site-4")
+        self.assertContains(login_page, "Kampala Central")
+        self.assertContains(login_page, "+256700000001")
+        self.assertContains(login_page, "hello@citiscape.example")
+        self.assertContains(login_page, "citiscape.example")
+        self.assertNotContains(login_page, "GMI Terralink")
+        self.assertNotContains(login_page, "gmiterralinkinfo@gmail.com")
+
 
 class StockHierarchyTests(TestCase):
     def setUp(self):
@@ -678,3 +700,43 @@ class UserPermissionManagementTests(TestCase):
         owner.profile.save(update_fields=["role"])
         self.client.force_login(owner)
         self.assertEqual(self.client.get("/admin/").status_code, 403)
+
+    def test_owner_user_list_excludes_all_admin_accounts(self):
+        owner = self.User.objects.create_user(username="business-owner", password="pass")
+        owner.profile.role = UserProfile.ROLE_OWNER
+        owner.profile.save(update_fields=["role"])
+        staff = self.User.objects.create_user(
+            username="visible-sales", email="visible@example.com", password="pass",
+        )
+        role_admin = self.User.objects.create_user(username="hidden-role-admin", password="pass")
+        role_admin.profile.role = UserProfile.ROLE_ADMIN
+        role_admin.profile.save(update_fields=["role"])
+        group_admin = self.User.objects.create_user(username="hidden-group-admin", password="pass")
+        set_user_role_permissions(group_admin, [UserProfile.ROLE_ADMIN])
+
+        self.client.force_login(owner)
+        page = self.client.get("/settings/")
+        self.assertEqual(
+            {up.user.username for up in page.context["users"]},
+            {"business-owner", "visible-sales"},
+        )
+        self.assertEqual(
+            next(up for up in page.context["users"] if up.user == owner).assigned_role_permissions,
+            [UserProfile.ROLE_OWNER],
+        )
+        for hidden_name in ("owner", "hidden-role-admin", "hidden-group-admin"):
+            self.assertNotContains(page, f"@{hidden_name}")
+        self.assertContains(page, 'id="user-search"')
+        self.assertContains(page, "Edit user")
+
+        filtered = self.client.get("/settings/?q=visible&role=Sales&status=active")
+        self.assertEqual(
+            [up.user.username for up in filtered.context["users"]],
+            [staff.username],
+        )
+        hidden_search = self.client.get("/settings/?q=hidden&role=Admin")
+        self.assertEqual(list(hidden_search.context["users"]), [])
+
+        self.client.force_login(self.superuser)
+        admin_page = self.client.get("/settings/")
+        self.assertEqual(len(admin_page.context["users"]), 5)
