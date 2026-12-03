@@ -1,4 +1,5 @@
 from decimal import Decimal
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -6,13 +7,28 @@ from django.test import TestCase
 from django.utils import timezone
 
 from .access import set_user_role_permissions, user_effective_roles
+from .forms import InventoryItemForm
 from .models import (
+    Brand,
     BusinessProfile,
+    Category,
+    Client,
     InventoryItem,
+    Location,
     PurchaseOrder,
     PurchaseOrderLine,
+    Site,
+    StockMovement,
+    StockRequest,
     Supplier,
     UserProfile,
+    classify_transfer,
+    create_sales_order_with_invoice,
+    deliver_sales_order,
+    fulfill_stock_request,
+    get_location_stock_quantity,
+    get_stock_quantity,
+    record_stock_movement,
     split_purchase_order_line,
     update_purchase_order_split_quantity,
 )
@@ -59,6 +75,307 @@ class ThemeColorSettingsTests(TestCase):
         self.client.post("/settings/", {"action": "profile", "sidebar_color": "red;"})
 
         self.assertEqual(BusinessProfile.objects.get(pk=1).sidebar_color, "#0d0d0f")
+
+
+class StockHierarchyTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username="stock-owner", password="test-password"
+        )
+        self.client.force_login(self.user)
+        Location.objects.filter(is_default_warehouse=True).update(is_default_warehouse=False)
+        self.site = Site.objects.create(name="Kampala", code="KAM")
+        self.warehouse = Location.objects.create(
+            name="Kampala", code="KLA-WH", kind=Location.KIND_WAREHOUSE,
+            is_default_warehouse=True, site=self.site,
+        )
+        self.east = Location.objects.create(
+            name="East", code="EAST", kind=Location.KIND_STORE, parent=self.warehouse
+        )
+        self.shelf = Location.objects.create(
+            name="Socket Shelf", code="SHELF-1", kind=Location.KIND_SHELF,
+            parent=self.east,
+        )
+        self.front = Location.objects.create(
+            name="Front", code="FRONT", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=self.site,
+        )
+        self.item = InventoryItem.objects.create(
+            sku="SOCKET-1", name="Socket", category="Electrical", unit="Piece"
+        )
+
+    def test_location_parent_rules(self):
+        with self.assertRaises(ValidationError):
+            Location(name="Orphan", code="ORPHAN", kind=Location.KIND_STORE).full_clean()
+        with self.assertRaises(ValidationError):
+            Location.objects.create(name="Orphan", code="ORPHAN", kind=Location.KIND_STORE)
+        with self.assertRaises(ValidationError):
+            Location(name="Wrong", code="WRONG", kind=Location.KIND_SHELF,
+                     parent=self.warehouse).full_clean()
+        with self.assertRaises(ValidationError):
+            Location(name="Nested", code="NESTED", kind=Location.KIND_WAREHOUSE,
+                     parent=self.east).full_clean()
+        self.shelf.full_clean()
+        self.assertEqual(self.shelf.path, "KAM / KLA-WH / EAST / SHELF-1")
+        self.assertContains(self.client.get("/inventory/locations/"), 'data-kind="Store"')
+        self.assertContains(self.client.get("/inventory/requests/new/"), 'data-parent="')
+        self.client.post("/inventory/locations/", {
+            "name": "Invalid Shelf", "code": "BAD-SHELF",
+            "kind": Location.KIND_SHELF, "parent": self.warehouse.pk,
+        })
+        self.assertFalse(Location.objects.filter(code="BAD-SHELF").exists())
+
+    def test_shelf_request_reduces_each_ancestor_balance_without_double_counting(self):
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=1000,
+            destination=self.shelf,
+        )
+        response = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 200,
+            "source_warehouse": self.warehouse.pk,
+            "source_store": self.east.pk, "source_shelf": self.shelf.pk,
+            "destination_mode": "front", "destination_front": self.front.pk,
+        })
+        self.assertRedirects(response, "/inventory/requests/")
+        req = StockRequest.objects.get(item=self.item)
+        self.assertEqual(req.source, self.shelf)
+        self.assertEqual(req.destination, self.front)
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 1000)
+        req.status = StockRequest.STATUS_APPROVED
+        req.save(update_fields=["status"])
+        fulfill_stock_request(req, self.user)
+        self.item.refresh_from_db()
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 800)
+        self.assertEqual(get_location_stock_quantity(self.item, self.east), 800)
+        self.assertEqual(get_location_stock_quantity(self.item, self.front), 200)
+        self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 800)
+        self.assertEqual(self.item.stock_on_hand, 1000)
+        self.assertEqual(get_stock_quantity(self.item, self.warehouse), 0)
+        ledger_item = next(
+            item for item in self.client.get("/inventory/").context["items"]
+            if item.pk == self.item.pk
+        )
+        self.assertEqual(ledger_item.warehouse_qty, 800)
+        self.assertEqual(
+            {entry["path"]: entry["quantity"] for entry in ledger_item.location_balances},
+            {
+                "KAM / KLA-WH": 800,
+                "KAM / KLA-WH / EAST": 800,
+                "KAM / KLA-WH / EAST / SHELF-1": 800,
+                "KAM / FRONT": 200,
+            },
+        )
+
+    def test_request_rejects_mismatched_store_and_parent_without_direct_stock(self):
+        other_warehouse = Location.objects.create(
+            name="Other", code="OTHER-WH", kind=Location.KIND_WAREHOUSE
+        )
+        response = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 10,
+            "source_warehouse": other_warehouse.pk,
+            "source_store": self.east.pk,
+            "destination_mode": "front", "destination_front": self.front.pk,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(StockRequest.objects.exists())
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=1000,
+            destination=self.shelf,
+        )
+        response = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 10,
+            "source_warehouse": self.warehouse.pk,
+            "source_store": self.east.pk,
+            "destination_mode": "front", "destination_front": self.front.pk,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(StockRequest.objects.exists())
+
+    def test_direct_stock_at_each_level_and_transfer_without_double_counting(self):
+        for location, quantity in (
+            (self.warehouse, 100), (self.east, 50), (self.shelf, 25)
+        ):
+            record_stock_movement(
+                kind=StockMovement.KIND_PURCHASE, item=self.item,
+                quantity=quantity, destination=location,
+            )
+        self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 175)
+        self.assertEqual(get_location_stock_quantity(self.item, self.east), 75)
+        record_stock_movement(
+            kind=StockMovement.KIND_TRANSFER, item=self.item, quantity=30,
+            source=self.warehouse, destination=self.east,
+        )
+        self.item.refresh_from_db()
+        self.assertEqual(get_stock_quantity(self.item, self.warehouse), 70)
+        self.assertEqual(get_stock_quantity(self.item, self.east), 80)
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 25)
+        self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 175)
+        self.assertEqual(self.item.stock_on_hand, 175)
+
+    def test_transfer_and_adjustment_retry_do_not_duplicate_movements(self):
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=100,
+            destination=self.shelf,
+        )
+        transfer_key = uuid.uuid4().hex
+        transfer = {
+            "item": self.item.pk, "quantity": 30,
+            "source": self.shelf.pk, "destination": self.front.pk,
+            "submission_key": transfer_key,
+        }
+        self.assertRedirects(self.client.post("/inventory/transfer/", transfer),
+                             "/inventory/movements/")
+        self.assertRedirects(self.client.post("/inventory/transfer/", transfer),
+                             "/inventory/movements/")
+        self.assertEqual(StockMovement.objects.filter(submission_key=transfer_key).count(), 1)
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 70)
+        self.assertEqual(get_stock_quantity(self.item, self.front), 30)
+        audit_page = self.client.get("/inventory/movements/")
+        audited_transfer = next(m for m in audit_page.context["movements"]
+                                if m.submission_key == transfer_key)
+        self.assertEqual(audited_transfer.source_stock_after, 70)
+        self.assertEqual(audited_transfer.destination_stock_after, 30)
+        self.assertEqual(audited_transfer.stock_after, 100)
+        transfer_page = self.client.get("/inventory/transfer/")
+        self.assertEqual(transfer_page.context["balances"][str(self.item.pk)][str(self.shelf.pk)], 70)
+        self.assertNotContains(transfer_page, "on hand")
+
+        adjustment_key = uuid.uuid4().hex
+        adjustment = {
+            "item": self.item.pk, "location": self.shelf.pk,
+            "direction": "remove", "quantity": 10, "reason": "Damaged",
+            "submission_key": adjustment_key,
+        }
+        self.assertRedirects(self.client.post("/inventory/adjust/", adjustment),
+                             "/inventory/movements/")
+        self.assertRedirects(self.client.post("/inventory/adjust/", adjustment),
+                             "/inventory/movements/")
+        self.assertEqual(StockMovement.objects.filter(submission_key=adjustment_key).count(), 1)
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 60)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock_on_hand, 90)
+        filtered_audit = self.client.get(f"/inventory/movements/?q=TRF-{transfer_key.upper()}")
+        self.assertEqual(len(filtered_audit.context["movements"]), 1)
+        self.assertEqual(filtered_audit.context["movements"][0].source_stock_after, 70)
+        self.assertEqual(filtered_audit.context["movements"][0].stock_after, 100)
+
+    def test_site_scopes_front_requests_and_classifies_transfers(self):
+        front_shelf = Location.objects.create(
+            name="Front Shelf", code="KAM-F01-H01", kind=Location.KIND_SHELF,
+            parent=self.front,
+        )
+        self.assertIn(front_shelf, Location.valid_stock_locations())
+        self.assertEqual(classify_transfer(self.shelf, front_shelf), "Warehouse to front store")
+        second = Location.objects.create(
+            name="Kampala Warehouse Two", code="KAM-W02",
+            kind=Location.KIND_WAREHOUSE, site=self.site,
+        )
+        mbale = Site.objects.create(name="Mbale", code="MBA")
+        mbale_warehouse = Location.objects.create(
+            name="Mbale Warehouse", code="MBA-W01",
+            kind=Location.KIND_WAREHOUSE, site=mbale,
+        )
+        self.assertEqual(Location.next_code(site=self.site, kind=Location.KIND_WAREHOUSE), "KAM-W01")
+        self.assertEqual(classify_transfer(self.shelf, second), "Between warehouses")
+        self.assertEqual(classify_transfer(self.shelf, self.front), "Warehouse to front store")
+        self.assertEqual(classify_transfer(self.shelf, mbale_warehouse), "Between sites")
+        with self.assertRaises(ValidationError):
+            Location.objects.create(name="Another Front", code="KAM-F02", kind="Store",
+                                    role=Location.ROLE_FRONT, site=self.site)
+        record_stock_movement(kind="Purchase", item=self.item, quantity=20,
+                              destination=mbale_warehouse)
+        response = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 5,
+            "source_warehouse": mbale_warehouse.pk,
+            "destination_mode": "front", "destination_front": self.front.pk,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(StockRequest.objects.exists())
+
+    def test_sale_uses_chosen_front_store_balance(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=12,
+                              destination=self.front)
+        client = Client.objects.create(name="Buyer", phone="123")
+        order = create_sales_order_with_invoice(
+            client=client, estimated_delivery_date=None, allow_override=False,
+            lines=[{"item": self.item, "quantity": 5, "unit_price": Decimal("2.00")}],
+            front_store=self.front,
+        )
+        self.assertEqual(order.front_store_id, self.front.pk)
+        deliver_sales_order(order)
+        self.assertEqual(get_stock_quantity(self.item, self.front), 7)
+        self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 0)
+
+    def test_record_pages_accept_search(self):
+        for path in (
+            "/", "/notice-board/", "/inventory/", "/inventory/locations/",
+            "/inventory/requests/", "/inventory/movements/", "/sales/",
+            "/quotations/", "/procurement/", "/billing/",
+            "/billing/expenses/", "/contacts/clients/", "/contacts/suppliers/",
+            "/mining/", "/payroll/", "/reports/",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path, {"q": "missing-record"}).status_code, 200)
+
+    def test_location_form_generates_hierarchical_codes(self):
+        self.assertRedirects(self.client.post("/inventory/locations/", {
+            "name": "Warehouse Two", "site": self.site.pk, "kind": "Warehouse",
+        }), "/inventory/locations/")
+        warehouse = Location.objects.get(code="KAM-W01")
+        self.client.post("/inventory/locations/", {
+            "name": "Parts Store", "site": self.site.pk, "kind": "Store",
+            "role": "Internal", "parent": warehouse.pk,
+        })
+        store = Location.objects.get(code="KAM-W01-S01")
+        self.client.post("/inventory/locations/", {
+            "name": "Socket Shelf", "site": self.site.pk, "kind": "Shelf",
+            "parent": store.pk,
+        })
+        shelf = Location.objects.get(code="KAM-W01-S01-H01")
+        self.assertEqual(shelf.path, "KAM / KAM-W01 / KAM-W01-S01 / KAM-W01-S01-H01")
+
+    def test_site_code_can_be_set_without_changing_stock_location_codes(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=4,
+                              destination=self.shelf)
+        self.client.post("/inventory/locations/", {
+            "action": "rename_site", "site_id": self.site.pk,
+            "name": "Kampala Central", "code": "KLC",
+        })
+        self.site.refresh_from_db()
+        self.shelf.refresh_from_db()
+        self.assertEqual(self.site.code, "KLC")
+        self.assertEqual(self.shelf.code, "SHELF-1")
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 4)
+        self.assertTrue(self.shelf.path.startswith("KLC /"))
+
+
+class InventoryClassificationTests(TestCase):
+    def test_new_category_and_brand_are_reused_and_pieces_are_typed(self):
+        data = {
+            "name": "Socket Box", "sku": "BOX-1", "unit": "Box",
+            "pieces_per_unit": "12", "new_category": "Electrical",
+            "new_brand": "Town Brand", "unit_cost": "10.00",
+            "selling_price": "15.00", "date_stocked": timezone.localdate(),
+            "reorder_level": "1", "status": "Available",
+        }
+        form = InventoryItemForm(data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+        item = form.save()
+        self.assertEqual(item.category_ref.name, "Electrical")
+        self.assertEqual(item.brand.name, "Town Brand")
+        self.assertEqual(item.pieces_per_unit, 12)
+
+        data.update({"sku": "BOX-2", "new_category": "electrical",
+                     "new_brand": "town brand"})
+        second = InventoryItemForm(data=data)
+        self.assertTrue(second.is_valid(), second.errors)
+        second_item = second.save()
+        self.assertEqual(second_item.category_ref_id, item.category_ref_id)
+        self.assertEqual(second_item.brand_id, item.brand_id)
+        self.assertEqual(Category.objects.filter(parent__isnull=True).count(), 1)
+        self.assertEqual(Brand.objects.count(), 1)
+        self.assertIn(item.category_ref, InventoryItemForm().fields["category_ref"].queryset)
+        self.assertIn(item.brand, InventoryItemForm().fields["brand"].queryset)
 
 
 class PurchaseOrderSplitTests(TestCase):

@@ -13,22 +13,43 @@
 </div>
 
 <div class="panel">
+  <h3>{% trans "Sites" %}</h3>
+  <p class="muted">{% trans "A site can have several warehouses and one front store. Changing a site code changes its displayed path; existing location codes and balances stay intact." %}</p>
+  <form method="post" class="form-row">
+    {% csrf_token %}<input type="hidden" name="action" value="site" />
+    <div><label class="form-label">{% trans "New site name" %}</label><input name="name" required placeholder="Kampala" /></div>
+    <div><label class="form-label">{% trans "Three-letter code" %}</label><input name="code" required minlength="3" maxlength="3" pattern="[A-Za-z]{3}" placeholder="KAM" /></div>
+    <div><button class="btn btn-primary" type="submit">{% trans "Add Site" %}</button></div>
+  </form>
+  {% for site in sites %}
+  <form method="post" class="form-row" style="align-items:end;margin-top:8px">
+    {% csrf_token %}<input type="hidden" name="action" value="rename_site" /><input type="hidden" name="site_id" value="{{ site.pk }}" />
+    <div><label class="form-label">{% trans "Site name" %}</label><input name="name" value="{{ site.name }}" required /></div>
+    <div><label class="form-label">{% trans "Three-letter code" %}</label><input name="code" value="{{ site.code }}" required minlength="3" maxlength="3" pattern="[A-Za-z]{3}" /></div>
+    <div><button class="btn btn-secondary btn-sm" type="submit">{% trans "Update site" %}</button></div>
+  </form>
+  {% endfor %}
+</div>
+
+<div class="panel">
   <h3 style="margin-top:0">{% trans "Add Location" %}</h3>
   <form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.5rem;align-items:end">
     {% csrf_token %}
     <div class="form-group"><label>{% trans "Name" %}</label><input name="name" required /></div>
-    <div class="form-group"><label>{% trans "Code" %}</label><input name="code" required placeholder="{% trans 'e.g. WH-A or SHELF-12' %}" /></div>
+    <div class="form-group"><label>{% trans "Code (optional)" %}</label><input name="code" placeholder="{% trans 'Generated from parent if blank' %}" /></div>
+    <div class="form-group"><label>{% trans "Site" %}</label><select name="site" id="location-site" required>{% for site in sites %}<option value="{{ site.pk }}">{{ site }}</option>{% endfor %}</select></div>
     <div class="form-group">
       <label>{% trans "Kind" %}</label>
-      <select name="kind">
-        {% for k,_ in kind_choices %}<option value="{{ k }}">{% trans k %}</option>{% endfor %}
+      <select name="kind" id="location-kind">
+        {% for k,_ in kind_choices %}{% if k != "Section" %}<option value="{{ k }}">{% trans k %}</option>{% endif %}{% endfor %}
       </select>
     </div>
+    <div class="form-group" id="store-role-wrap"><label>{% trans "Store purpose" %}</label><select name="role" id="location-role"><option value="Internal">{% trans "Warehouse store" %}</option><option value="Front">{% trans "Front store (one per site)" %}</option></select></div>
     <div class="form-group">
-      <label>{% trans "Parent (optional)" %}</label>
-      <select name="parent">
+      <label>{% trans "Parent warehouse or store" %}</label>
+      <select name="parent" id="location-parent">
         <option value="">— {% trans "None" %} —</option>
-        {% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.code }} ({{ loc.kind }})</option>{% endfor %}
+        {% for loc in locations %}<option value="{{ loc.pk }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-site="{{ loc.site_id }}">{{ loc.path }}</option>{% endfor %}
       </select>
     </div>
     <button class="btn btn-primary" type="submit">{% trans "Add" %}</button>
@@ -37,20 +58,42 @@
 
 <div class="panel">
 <table>
-  <thead><tr><th>{% trans "Code" %}</th><th>{% trans "Name" %}</th><th>{% trans "Kind" %}</th><th>{% trans "Parent" %}</th><th>{% trans "Default WH" %}</th></tr></thead>
+  <thead><tr><th>{% trans "Code / path" %}</th><th>{% trans "Name" %}</th><th>{% trans "Site" %}</th><th>{% trans "Purpose" %}</th><th>{% trans "Parent" %}</th><th>{% trans "Default WH" %}</th></tr></thead>
   <tbody>
     {% for loc in locations %}
     <tr>
-      <td><strong>{{ loc.code }}</strong></td>
-      <td>{{ loc.name }}</td>
-      <td>{% trans loc.kind %}</td>
+      <td><strong>{{ loc.path }}</strong></td>
+      <td><form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form></td>
+      <td>{{ loc.site.name }}</td>
+      <td>{% if loc.kind == 'Store' %}{% if loc.role == 'Front' %}{% trans "Front store" %}{% else %}{% trans "Warehouse store" %}{% endif %}{% else %}{{ loc.kind }}{% endif %}</td>
       <td>{% if loc.parent %}{{ loc.parent.code }}{% else %}—{% endif %}</td>
       <td>{% if loc.is_default_warehouse %}<span class="badge badge-green">{% trans "Default" %}</span>{% endif %}</td>
     </tr>
     {% empty %}
-    <tr><td colspan="5" style="text-align:center;padding:20px">{% trans "No locations yet." %}</td></tr>
+    <tr><td colspan="6" style="text-align:center;padding:20px">{% trans "No locations yet." %}</td></tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
+<script>
+(() => {
+  const kind = document.getElementById('location-kind');
+  const parent = document.getElementById('location-parent');
+  const role = document.getElementById('location-role');
+  const site = document.getElementById('location-site');
+  const roleWrap = document.getElementById('store-role-wrap');
+  function updateParent() {
+    const needed = kind.value === 'Store' && role.value === 'Internal' ? 'Warehouse' : kind.value === 'Shelf' ? 'Store' : '';
+    roleWrap.hidden = kind.value !== 'Store';
+    [...parent.options].forEach(option => { if (option.value) option.hidden = option.dataset.kind !== needed || option.dataset.site !== site.value; });
+    if (parent.selectedOptions[0]?.hidden) parent.value = '';
+    parent.required = Boolean(needed);
+    parent.disabled = !needed;
+  }
+  kind.addEventListener('change', updateParent);
+  role.addEventListener('change', updateParent);
+  site.addEventListener('change', updateParent);
+  updateParent();
+})();
+</script>
 {% endblock %}

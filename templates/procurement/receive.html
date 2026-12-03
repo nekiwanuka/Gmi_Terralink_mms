@@ -4,10 +4,15 @@
 {% block content %}
 <h2>{% trans "Receive" %} — {{ po.code }}</h2>
 <p style="margin-bottom:12px">{% trans "Supplier" %}: <strong>{{ po.supplier.name }}</strong></p>
-<p class="muted" style="margin-bottom:12px">{% blocktrans %}All received stock lands in the <strong>Main Warehouse</strong>. Set or update the item's classification and prices below.{% endblocktrans %}</p>
+<p class="muted" style="margin-bottom:12px">{% trans "Choose the receiving warehouse; stock will be added there. Set or update classification and prices below." %}</p>
 <div class="panel">
 <form method="post">
   {% csrf_token %}
+  <div><label class="form-label" for="destination-warehouse">{% trans "Receiving warehouse / site" %}</label>
+    <select id="destination-warehouse" name="destination_warehouse" required>
+      {% for warehouse in warehouses %}<option value="{{ warehouse.pk }}">{{ warehouse.site.name }} / {{ warehouse.name }}</option>{% endfor %}
+    </select>
+  </div>
   <table>
     <thead>
       <tr>

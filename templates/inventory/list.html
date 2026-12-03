@@ -5,7 +5,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
   <div>
     <h2>{% trans "Inventory Ledger" %}</h2>
-    <p class="muted">{% trans "Warehouse stock is held separately from storefront stock for sales." %}</p>
+    <p class="muted">{% trans "Balances roll up within each site. Front stores are separate from warehouse totals; physical stock is counted once." %}</p>
   </div>
   {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}
   <a href="/inventory/new/" class="btn btn-primary">+ {% trans "Stock Warehouse" %}</a>
@@ -19,11 +19,11 @@
 </form>
 
 <div class="panel">
-<table>
+<table data-search-skip="1">
   <thead>
     <tr>
       <th>{% trans "Product" %}</th><th>{% trans "Category" %}</th><th>{% trans "Brand" %}</th><th>{% trans "Supplier" %}</th><th>{% trans "Unit" %}</th>
-      <th>{% trans "Warehouse" %}</th><th>{% trans "Store Front" %}</th><th>{% trans "Total" %}</th><th>{% trans "Status" %}</th>
+      <th>{% trans "Default warehouse" %}</th><th>{% trans "Default front store" %}</th><th>{% trans "Total physical stock" %}</th><th>{% trans "Status" %}</th>
       <th>{% trans "Reorder" %}</th><th>{% trans "Cost" %}</th><th>{% trans "Price" %}</th>
       {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}<th></th>{% endif %}
     </tr>
@@ -32,14 +32,21 @@
     {% for item in items %}
     <tr>
       <td>
+        {% if item.product_image %}<span class="product-image-preview" tabindex="0" aria-label="{% trans 'Preview product image' %}">
+          <img src="{{ item.product_image.url }}" alt="{{ item.name }}" loading="lazy" />
+        </span>{% endif %}
         <strong>{{ item.sku }}</strong><br />
         {{ item.name }}
         {% if item.barcode %}<div class="muted">{{ item.barcode }}</div>{% endif %}
+        {% if item.location_balances %}<details><summary>{% trans "Location balances" %}</summary>
+          {% for site_name, site_quantity in item.site_balances %}<div><strong>{{ site_name }} {% trans "site total" %}: {{ site_quantity }}</strong></div>{% endfor %}
+          {% for balance in item.location_balances %}<div class="muted">{{ balance.path }}: {{ balance.quantity }} {% if balance.direct != balance.quantity %}({{ balance.direct }} {% trans "direct" %}){% endif %}</div>{% endfor %}
+        </details>{% endif %}
       </td>
       <td>{{ item.category }}</td>
       <td>{{ item.brand|default:"-" }}</td>
       <td>{{ item.supplier|default:"-" }}</td>
-      <td>{{ item.unit }}</td>
+      <td>{{ item.unit }}{% if item.pieces_per_unit %}<div class="muted">{{ item.pieces_per_unit }} {% trans "pieces per unit" %}</div>{% endif %}</td>
       <td>
         <strong>{{ item.warehouse_qty }}</strong>
         <div class="muted">{{ warehouse.code }}</div>

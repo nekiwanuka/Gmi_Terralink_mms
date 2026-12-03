@@ -2,52 +2,92 @@
 {% load i18n %}
 {% block title %}{% trans "Stock Transfer" %}{% endblock %}
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-  <h2>{% trans "Stock Transfer" %}</h2>
-  <div style="display:flex;gap:.5rem">
-    <a href="/inventory/" class="btn btn-secondary btn-sm">{% trans "Stock Items" %}</a>
-    <a href="/inventory/locations/" class="btn btn-secondary btn-sm">{% trans "Locations" %}</a>
-    <a href="/inventory/movements/" class="btn btn-secondary btn-sm">{% trans "Movements" %}</a>
-  </div>
-</div>
-
-<div class="form-panel">
+<div class="page-header"><h2>{% trans "Stock Transfer" %}</h2><div class="quick-actions">
+  <a href="{% url 'inventory_list' %}" class="btn btn-secondary btn-sm">{% trans "Stock Items" %}</a>
+  <a href="{% url 'locations_list' %}" class="btn btn-secondary btn-sm">{% trans "Locations" %}</a>
+  <a href="{% url 'stock_movements' %}" class="btn btn-secondary btn-sm">{% trans "Movements" %}</a>
+</div></div>
+<div class="form-panel panel">
 <form method="post">
   {% csrf_token %}
+  <input type="hidden" name="submission_key" value="{{ submission_key }}" />
   <div class="form-row">
-    <div class="form-group">
-      <label>{% trans "Item" %}</label>
-      <select name="item" required>
-        <option value="">— {% trans "Select item" %} —</option>
-        {% for it in items %}<option value="{{ it.pk }}">{{ it.sku }} — {{ it.name }} ({% trans "on hand" %}: {{ it.stock_on_hand }})</option>{% endfor %}
+    <div><label class="form-label" for="transfer-item">{% trans "Item" %}</label>
+      <select name="item" id="transfer-item" required><option value="">{% trans "Select item" %}</option>
+        {% for it in items %}<option value="{{ it.pk }}" {% if request.POST.item == it.pk|stringformat:'s' %}selected{% endif %}>{{ it.sku }} — {{ it.name }}</option>{% endfor %}
       </select>
     </div>
-    <div class="form-group">
-      <label>{% trans "Quantity" %}</label>
-      <input type="number" name="quantity" min="1" required />
+    <div><label class="form-label" for="transfer-quantity">{% trans "Quantity" %}</label>
+      <input type="number" name="quantity" id="transfer-quantity" min="1" value="{{ request.POST.quantity }}" required />
     </div>
   </div>
   <div class="form-row">
-    <div class="form-group">
-      <label>{% trans "From (source)" %}</label>
-      <select name="source" required>
-        <option value="">— {% trans "Source location" %} —</option>
-        {% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.code }} ({{ loc.kind }})</option>{% endfor %}
+    <div><label class="form-label" for="transfer-source">{% trans "From (exact stock location)" %}</label>
+      <select name="source" id="transfer-source" required><option value="">{% trans "Source location" %}</option>
+        {% for loc in locations %}<option value="{{ loc.pk }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.source == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
       </select>
     </div>
-    <div class="form-group">
-      <label>{% trans "To (destination)" %}</label>
-      <select name="destination" required>
-        <option value="">— {% trans "Destination location" %} —</option>
-        {% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.code }} ({{ loc.kind }})</option>{% endfor %}
+    <div><label class="form-label" for="transfer-destination">{% trans "To (destination)" %}</label>
+      <select name="destination" id="transfer-destination" required><option value="">{% trans "Destination location" %}</option>
+        {% for loc in locations %}<option value="{{ loc.pk }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.destination == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
       </select>
     </div>
   </div>
-  <div class="form-group">
-    <label>{% trans "Note" %}</label>
-    <input name="note" placeholder="{% trans 'Reason / reference' %}" />
+  <div><label class="form-label" for="transfer-scope">{% trans "Movement type" %}</label>
+    <select id="transfer-scope" name="scope" required>
+      <option value="">{% trans "Select locations first" %}</option>
+      <option value="Within warehouse">{% trans "Within warehouse" %}</option>
+      <option value="Between warehouses">{% trans "Between warehouses at one site" %}</option>
+      <option value="Warehouse to front store">{% trans "Warehouse to front store" %}</option>
+      <option value="Front store to warehouse">{% trans "Front store to warehouse" %}</option>
+      <option value="Between sites">{% trans "Between sites" %}</option>
+    </select>
   </div>
-  <button class="btn btn-primary" type="submit">{% trans "Record Transfer" %}</button>
+  <p id="transfer-balance" class="muted" aria-live="polite" style="margin:8px 0"></p>
+  <div><label class="form-label" for="transfer-note">{% trans "Note" %}</label>
+    <input id="transfer-note" name="note" value="{{ request.POST.note }}" placeholder="{% trans 'Reason / reference' %}" />
+  </div>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{% trans "Record Transfer" %}</button></div>
 </form>
 </div>
+{{ balances|json_script:"transfer-balances" }}
+<script>
+(() => {
+  const balances = JSON.parse(document.getElementById('transfer-balances').textContent);
+  const item = document.getElementById('transfer-item');
+  const source = document.getElementById('transfer-source');
+  const destination = document.getElementById('transfer-destination');
+  const scope = document.getElementById('transfer-scope');
+  const quantity = document.getElementById('transfer-quantity');
+  const label = document.getElementById('transfer-balance');
+  function updateBalance() {
+    const byLocation = balances[item.value] || {};
+    const total = Object.values(byLocation).reduce((sum, value) => sum + value, 0);
+    if (!item.value || !source.value) {
+      label.textContent = 'Select an item and source to see the current balance.';
+      quantity.removeAttribute('max');
+      return;
+    }
+    const available = byLocation[source.value] || 0;
+    label.textContent = `Available at selected source: ${available}. Total across all locations: ${total}.`;
+    quantity.max = available;
+  }
+  item.addEventListener('change', updateBalance);
+  source.addEventListener('change', updateBalance);
+  function updateScope() {
+    const from = source.selectedOptions[0]?.dataset || {};
+    const to = destination.selectedOptions[0]?.dataset || {};
+    if (!source.value || !destination.value) { scope.value = ''; return; }
+    if (from.site !== to.site) scope.value = 'Between sites';
+    else if (to.front === 'true' && from.warehouse) scope.value = 'Warehouse to front store';
+    else if (from.front === 'true' && to.warehouse) scope.value = 'Front store to warehouse';
+    else if (from.warehouse && to.warehouse && from.warehouse !== to.warehouse) scope.value = 'Between warehouses';
+    else scope.value = 'Within warehouse';
+  }
+  source.addEventListener('change', updateScope);
+  destination.addEventListener('change', updateScope);
+  updateBalance();
+  updateScope();
+})();
+</script>
 {% endblock %}

@@ -21,6 +21,7 @@ from .models import (
     Receipt,
     SalesOrder,
     SalesOrderLine,
+    Site,
     StockLocation,
     StockMovement,
     StockRequest,
@@ -92,18 +93,26 @@ class BrandAdmin(admin.ModelAdmin):
     search_fields = ("name",)
 
 
+@admin.register(Site)
+class SiteAdmin(admin.ModelAdmin):
+    list_display = ("code", "name")
+    search_fields = ("code", "name")
+
+
 @admin.register(Location)
 class LocationAdmin(admin.ModelAdmin):
     list_display = (
         "code",
         "name",
         "kind",
+        "role",
+        "site",
         "parent",
         "is_default_warehouse",
         "is_default_store",
     )
-    list_filter = ("kind", "is_default_warehouse", "is_default_store")
-    search_fields = ("code", "name", "parent__code", "parent__name")
+    list_filter = ("kind", "role", "site", "is_default_warehouse", "is_default_store")
+    search_fields = ("code", "name", "site__name", "parent__code", "parent__name")
 
 
 @admin.register(Quotation)
@@ -136,6 +145,7 @@ class SalesOrderAdmin(admin.ModelAdmin):
     list_display = (
         "code",
         "client",
+        "front_store",
         "status",
         "payment_status",
         "payment_method",
@@ -198,6 +208,7 @@ class InventoryItemAdmin(admin.ModelAdmin):
                     "category_ref",
                     "brand",
                     "unit",
+                    "pieces_per_unit",
                     "weight_or_volume",
                     "supplier",
                 )
@@ -246,6 +257,16 @@ class StockLocationAdmin(admin.ModelAdmin):
     list_display = ("item", "location", "quantity", "location_kind")
     list_filter = ("location__kind", "location")
     search_fields = ("item__sku", "item__name", "location__code", "location__name")
+    readonly_fields = ("item", "location", "quantity")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @admin.display(description="Location Type")
     def location_kind(self, obj):
@@ -268,6 +289,15 @@ class StockMovementAdmin(ReadOnlyTimestampsMixin, admin.ModelAdmin):
     search_fields = ("item__sku", "item__name", "reference", "note", "user__username")
     date_hierarchy = "created_at"
     readonly_fields = ("created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @admin.display(description="Effect")
     def signed_effect(self, obj):

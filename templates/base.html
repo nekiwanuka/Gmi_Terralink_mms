@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}{{ profile.business_name|default:"Business Management System" }}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/css/site.css?v=theme-3" />
+  <link rel="stylesheet" href="/static/css/site.css?v=site-2" />
   {% include "theme_variables.html" %}
   {% block extra_head %}{% endblock %}
 </head>
@@ -152,6 +152,52 @@
     document.body.classList.toggle('theme-dark');
     localStorage.setItem('gmi-theme', document.body.classList.contains('theme-dark') ? 'dark' : 'light');
   }
+  // Search the records visible on every page without changing forms or stock data.
+  document.querySelectorAll('.content table').forEach(table => {
+    if (!table.tHead || table.closest('form') || table.classList.contains('lines-table') || table.classList.contains('doc-table') || table.dataset.searchSkip) return;
+    const body = table.tBodies[0];
+    if (!body || !body.rows.length) return;
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.name = 'q';
+    search.value = '{{ request.GET.q|default:""|escapejs }}';
+    search.className = 'table-search';
+    search.placeholder = '{% trans "Search this table; Enter for all records..." %}';
+    search.setAttribute('aria-label', '{% trans "Search this table" %}');
+    const form = document.createElement('form');
+    form.method = 'get';
+    form.className = 'table-search-form';
+    new URLSearchParams(window.location.search).forEach((value, key) => {
+      if (key === 'q') return;
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden'; hidden.name = key; hidden.value = value;
+      form.appendChild(hidden);
+    });
+    form.appendChild(search);
+    table.parentNode.insertBefore(form, table);
+    search.addEventListener('input', () => {
+      const term = search.value.trim().toLocaleLowerCase();
+      [...body.rows].forEach(row => {
+        row.hidden = Boolean(term) && !row.textContent.toLocaleLowerCase().includes(term);
+      });
+    });
+  });
+  document.querySelectorAll('.content select').forEach(select => {
+    if (select.options.length < 12 || select.id === 'location-options') return;
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'choice-search';
+    search.placeholder = '{% trans "Search choices..." %}';
+    search.setAttribute('aria-label', '{% trans "Search choices" %}');
+    select.parentNode.insertBefore(search, select);
+    search.addEventListener('input', () => {
+      const term = search.value.trim().toLocaleLowerCase();
+      [...select.options].forEach(option => {
+        option.hidden = Boolean(option.value) && Boolean(term) && !option.textContent.toLocaleLowerCase().includes(term);
+      });
+      if (select.selectedOptions[0]?.hidden) select.value = '';
+    });
+  });
 </script>
 {% block extra_js %}{% endblock %}
 </body>

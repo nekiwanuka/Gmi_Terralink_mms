@@ -1,4 +1,5 @@
 from django import forms
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from .models import (
@@ -43,6 +44,10 @@ class ClientForm(_StyledMixin, forms.ModelForm):
 
 class InventoryItemForm(_StyledMixin, forms.ModelForm):
     quantity_stocked = forms.IntegerField(min_value=0, initial=0, required=False)
+    category = forms.CharField(required=False, widget=forms.HiddenInput)
+    new_category = forms.CharField(max_length=120, required=False)
+    new_brand = forms.CharField(max_length=120, required=False)
+    pieces_per_unit = forms.IntegerField(min_value=1, required=False)
     warehouse_location = forms.ModelChoiceField(
         queryset=Location.objects.none(), required=False
     )
@@ -63,17 +68,47 @@ class InventoryItemForm(_StyledMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["category_ref"].queryset = Category.objects.order_by("name")
         self.fields["brand"].queryset = Brand.objects.order_by("name")
-        self.fields["warehouse_location"].queryset = Location.objects.filter(
-            kind__in=[
-                Location.KIND_WAREHOUSE,
-                Location.KIND_SECTION,
-                Location.KIND_SHELF,
-            ]
-        ).order_by("kind", "name")
+        self.fields["warehouse_location"].queryset = Location.valid_stock_locations().order_by("kind", "name")
+        self.fields["warehouse_location"].label_from_instance = lambda location: location.path
         self.fields["warehouse_location"].empty_label = _("Main Warehouse")
         self.fields["supplier"].empty_label = _("No supplier selected")
         if self.instance and self.instance.pk:
             self.fields["quantity_stocked"].initial = 0
+
+    def clean(self):
+        cleaned = super().clean()
+        new_category = (cleaned.get("new_category") or "").strip()
+        category = cleaned.get("category_ref")
+        if new_category:
+            cleaned["category"] = new_category
+        elif category:
+            cleaned["category"] = category.name
+        elif self.instance.pk and self.instance.category:
+            cleaned["category"] = self.instance.category
+        else:
+            self.add_error("category_ref", _("Select a category or enter a new one."))
+        cleaned["new_category"] = new_category
+        cleaned["new_brand"] = (cleaned.get("new_brand") or "").strip()
+        return cleaned
+
+    def save(self, commit=True):
+        if not commit:
+            return super().save(commit=False)
+        with transaction.atomic():
+            name = self.cleaned_data.get("new_category")
+            if not name and not self.cleaned_data.get("category_ref"):
+                name = self.instance.category
+            if name:
+                category = Category.objects.filter(
+                    name__iexact=name, parent__isnull=True
+                ).first()
+                self.instance.category_ref = category or Category.objects.create(name=name)
+                self.instance.category = self.instance.category_ref.name
+            brand_name = self.cleaned_data.get("new_brand")
+            if brand_name:
+                brand = Brand.objects.filter(name__iexact=brand_name).first()
+                self.instance.brand = brand or Brand.objects.create(name=brand_name)
+            return super().save(commit=True)
 
     class Meta:
         model = InventoryItem
@@ -84,8 +119,11 @@ class InventoryItemForm(_StyledMixin, forms.ModelForm):
             "barcode",
             "category",
             "category_ref",
+            "new_category",
             "brand",
+            "new_brand",
             "unit",
+            "pieces_per_unit",
             "weight_or_volume",
             "serial_number_tracking",
             "batch_number",

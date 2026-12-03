@@ -6,7 +6,7 @@
   <h2>{% trans "Stock Requests" %}</h2>
   <a href="{% url 'stock_request_create' %}" class="btn btn-primary">+ {% trans "New Request" %}</a>
 </div>
-<p class="muted" style="margin-bottom:14px">{% trans "The shop floor (Store) requests stock from the Warehouse. Warehouse approves and fulfills as a transfer." %}</p>
+<p class="muted" style="margin-bottom:14px">{% trans "Requests transfer stock from an exact warehouse, store, or shelf location after approval." %}</p>
 <div class="panel">
 <table>
   <thead>
@@ -23,8 +23,8 @@
       <td>REQ-{{ r.pk }}</td>
       <td>{{ r.item.sku }} — {{ r.item.name }}</td>
       <td>{{ r.quantity }}</td>
-      <td>{{ r.source.code }}</td>
-      <td>{{ r.destination.code }}</td>
+      <td>{{ r.source.path }}</td>
+      <td>{{ r.destination.path }}</td>
       <td><span class="status-pill status-{{ r.status|lower }}">{% trans r.status %}</span></td>
       <td>{{ r.requested_by|default:"-" }}</td>
       <td>{{ r.created_at|date:"Y-m-d H:i" }}</td>

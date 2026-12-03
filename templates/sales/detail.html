@@ -12,6 +12,7 @@
     <h3>{% trans "Order Details" %}</h3>
     <table>
       <tr><th>{% trans "Client" %}</th><td>{{ order.client.name }}</td></tr>
+      <tr><th>{% trans "Front store" %}</th><td>{{ order.front_store.site.name }} / {{ order.front_store.name }}</td></tr>
       <tr><th>{% trans "Status" %}</th><td>{% trans order.status %}</td></tr>
       <tr><th>{% trans "Payment" %}</th><td>{% trans order.payment_status %}</td></tr>
       <tr><th>{% trans "Est. Delivery" %}</th><td>{{ order.estimated_delivery_date|default:"—" }}</td></tr>

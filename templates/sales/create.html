@@ -22,6 +22,12 @@
           <span class="badge badge-green"><span id="item_count">0</span> {% trans "items" %}</span>
         </div>
         <div class="form-row pos-detail-row">
+          <div><label class="form-label" for="pos-front-store">{% trans "Front store / site" %}</label>
+            <select name="front_store" id="pos-front-store" required>
+              {% for front in front_stores %}<option value="{{ front.pk }}" {% if front.pk == selected_front_store.pk %}selected{% endif %}>{{ front.site.name }} / {{ front.name }}</option>{% endfor %}
+            </select>
+            <small class="muted">{% trans "Changing stores refreshes the available stock and clears the current cart." %}</small>
+          </div>
           <div>
             <label class="form-label">{% trans "Customer" %}</label>
             <select name="client" class="form-input">
@@ -122,6 +128,9 @@ const itemData = {
   {{ item.pk }}: { stock: {{ item.store_stock }}, price: "{{ item.selling_price }}" },
   {% endfor %}
 };
+document.getElementById('pos-front-store')?.addEventListener('change', event => {
+  window.location.search = '?front_store=' + encodeURIComponent(event.target.value);
+});
 const itemOptions = `<option value="">{% trans "Select item" %}</option>` +
   [{% for item in items %}
     `<option value="{{ item.pk }}" data-stock="{{ item.store_stock }}" data-price="{{ item.selling_price }}">{{ item.sku }}{% if item.barcode %} / {{ item.barcode }}{% endif %} - {{ item.name|escapejs }}</option>`,

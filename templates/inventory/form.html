@@ -24,12 +24,15 @@
   </div>
   <h3>{% trans "Classification" %}</h3>
   <div class="form-row">
-    <div><label class="form-label">{% trans "Category" %}</label>{{ form.category }}</div>
-    <div><label class="form-label">{% trans "Category Record" %}</label>{{ form.category_ref }}</div>
-    <div><label class="form-label">{% trans "Brand" %}</label>{{ form.brand }}</div>
+    <div><label class="form-label">{% trans "Category" %}</label>{{ form.category_ref }}{{ form.category }}{{ form.category_ref.errors }}
+      <label class="form-label" for="{{ form.new_category.id_for_label }}">{% trans "Or type a new category" %}</label>{{ form.new_category }}{{ form.new_category.errors }}</div>
+    <div><label class="form-label">{% trans "Brand" %}</label>{{ form.brand }}
+      <label class="form-label" for="{{ form.new_brand.id_for_label }}">{% trans "Or type a new brand" %}</label>{{ form.new_brand }}{{ form.new_brand.errors }}</div>
   </div>
   <div class="form-row">
     <div><label class="form-label">{% trans "Unit of Measure" %}</label>{{ form.unit }}</div>
+    <div><label class="form-label">{% trans "Pieces per unit / box (type a number)" %}</label>{{ form.pieces_per_unit }}{{ form.pieces_per_unit.errors }}
+      <div class="muted">{% trans "Optional. Example: 12 pieces in one box. Stock quantities remain in the selected unit." %}</div></div>
     <div><label class="form-label">{% trans "Weight or Volume" %}</label>{{ form.weight_or_volume }}</div>
     <div><label class="form-label">{% trans "Supplier" %}</label>{{ form.supplier }}</div>
   </div>
@@ -50,11 +53,15 @@
   </div>
   <div class="form-row">
     <div><label class="form-label">{% trans "Reorder Level" %}</label>{{ form.reorder_level }}</div>
-    <div><label class="form-label">{% trans "Warehouse Location" %}</label>{{ form.warehouse_location }}</div>
-    <div><label class="form-label">{% trans "Shelf Position" %}</label>{{ form.warehouse_position }}</div>
+    <div><label class="form-label">{% trans "Stock at warehouse / store / shelf" %}</label>{{ form.warehouse_location }}</div>
+    <div><label class="form-label">{% trans "Position note (optional)" %}</label>{{ form.warehouse_position }}</div>
   </div>
   <div class="form-row">
-    <div><label class="form-label">{% trans "Product Image" %}</label>{{ form.product_image }}</div>
+    <div><label class="form-label">{% trans "Product Image" %}</label>{{ form.product_image }}
+      <span class="product-image-preview" tabindex="0" aria-label="{% trans 'Product image preview' %}" {% if not item.product_image %}hidden{% endif %}>
+        <img id="item-image-preview" src="{% if item.product_image %}{{ item.product_image.url }}{% endif %}" alt="{% trans 'Product preview' %}" />
+      </span>
+    </div>
     <div><label class="form-label">{% trans "Status" %}</label>{{ form.status }}</div>
   </div>
   <div class="form-actions">
@@ -63,4 +70,20 @@
   </div>
 </form>
 </div>
+<script>
+(() => {
+  const input = document.getElementById('{{ form.product_image.id_for_label }}');
+  const wrapper = document.querySelector('.product-image-preview');
+  const image = document.getElementById('item-image-preview');
+  let previewUrl;
+  input?.addEventListener('change', () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const file = input.files?.[0];
+    if (!file) return;
+    previewUrl = URL.createObjectURL(file);
+    image.src = previewUrl;
+    wrapper.hidden = false;
+  });
+})();
+</script>
 {% endblock %}

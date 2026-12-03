@@ -2,31 +2,110 @@
 {% load i18n %}
 {% block title %}{% trans "New Stock Request" %}{% endblock %}
 {% block content %}
-<h2>{% trans "Request Stock from Warehouse" %}</h2>
-<p class="muted" style="margin-bottom:14px">{% blocktrans %}This raises a request from the <strong>Main Store</strong> for items currently held in the <strong>Main Warehouse</strong>. After Warehouse approves, fulfilling executes the transfer.{% endblocktrans %}</p>
-<div class="panel" style="max-width:520px">
+<h2>{% trans "Request Stock" %}</h2>
+<p class="muted" style="margin-bottom:14px">{% trans "Choose the exact warehouse, store, or shelf holding stock. A front store can only request from a warehouse at its site." %}</p>
+<div class="panel" style="max-width:760px">
 <form method="post">
   {% csrf_token %}
   <div class="form-row">
-    <label>{% trans "Item" %}</label>
-    <select name="item" required>
-      {% for it in items %}
-      <option value="{{ it.pk }}">{{ it.sku }} — {{ it.name }}</option>
-      {% endfor %}
+    <div><label class="form-label" for="request-item">{% trans "Item" %}</label>
+      <select id="request-item" name="item" required>
+        <option value="">{% trans "Select item" %}</option>
+        {% for it in items %}<option value="{{ it.pk }}" {% if request.POST.item == it.pk|stringformat:'s' %}selected{% endif %}>{{ it.sku }} — {{ it.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div><label class="form-label" for="request-quantity">{% trans "Quantity" %}</label>
+      <input id="request-quantity" type="number" name="quantity" min="1" value="{{ request.POST.quantity }}" required />
+    </div>
+  </div>
+  <h3>{% trans "From (stock location)" %}</h3>
+  <div class="form-row" data-location-path="source">
+    <div><label class="form-label" for="source-warehouse">{% trans "Warehouse" %}</label><select id="source-warehouse" name="source_warehouse" data-level="warehouse" required></select></div>
+    <div><label class="form-label" for="source-store">{% trans "Store (if applicable)" %}</label><select id="source-store" name="source_store" data-level="store"></select></div>
+    <div><label class="form-label" for="source-shelf">{% trans "Shelf (if applicable)" %}</label><select id="source-shelf" name="source_shelf" data-level="shelf"></select></div>
+  </div>
+  <h3>{% trans "To (receiving location)" %}</h3>
+  <div><label class="form-label" for="destination-mode">{% trans "Request type" %}</label>
+    <select id="destination-mode" name="destination_mode">
+      <option value="front" {% if request.POST.destination_mode != 'storage' %}selected{% endif %}>{% trans "Warehouse to front store" %}</option>
+      <option value="storage" {% if request.POST.destination_mode == 'storage' %}selected{% endif %}>{% trans "Storage location transfer" %}</option>
     </select>
   </div>
-  <div class="form-row">
-    <label>{% trans "Quantity" %}</label>
-    <input type="number" name="quantity" min="1" required />
+  <div id="front-destination"><label class="form-label" for="destination-front">{% trans "Front store at source site" %}</label>
+    <select name="destination_front" id="destination-front"><option value="">{% trans "Select front store" %}</option>
+      {% for front in front_stores %}<option value="{{ front.pk }}" data-site="{{ front.site_id }}" {% if request.POST.destination_front == front.pk|stringformat:'s' %}selected{% endif %}>{{ front.path }} - {{ front.name }}</option>{% endfor %}
+    </select>
   </div>
-  <div class="form-row">
-    <label>{% trans "Note (optional)" %}</label>
-    <textarea name="note" rows="3"></textarea>
+  <div class="form-row" data-location-path="destination" id="storage-destination">
+    <div><label class="form-label" for="destination-warehouse">{% trans "Warehouse" %}</label><select id="destination-warehouse" name="destination_warehouse" data-level="warehouse" required></select></div>
+    <div><label class="form-label" for="destination-store">{% trans "Store (if applicable)" %}</label><select id="destination-store" name="destination_store" data-level="store"></select></div>
+    <div><label class="form-label" for="destination-shelf">{% trans "Shelf (if applicable)" %}</label><select id="destination-shelf" name="destination_shelf" data-level="shelf"></select></div>
   </div>
+  <div class="form-row"><div><label class="form-label" for="request-note">{% trans "Note (optional)" %}</label><textarea id="request-note" name="note" rows="3">{{ request.POST.note }}</textarea></div></div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">{% trans "Raise Request" %}</button>
     <a href="{% url 'stock_request_list' %}" class="btn btn-secondary">{% trans "Cancel" %}</a>
   </div>
 </form>
 </div>
+<select id="location-options" hidden aria-hidden="true">
+  {% for loc in locations %}<option value="{{ loc.pk }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-site="{{ loc.site_id }}" data-parent="{{ loc.parent_id|default:'' }}">{{ loc.path }} — {{ loc.name }}</option>{% endfor %}
+</select>
+<script>
+(() => {
+  const locations = [...document.querySelectorAll('#location-options option')].map(option => ({
+    id: option.value, kind: option.dataset.kind, role: option.dataset.role, site: option.dataset.site, parent: option.dataset.parent, label: option.textContent
+  }));
+  function fill(select, choices, placeholder, selected = '') {
+    select.replaceChildren(new Option(placeholder, ''));
+    choices.forEach(location => select.add(new Option(location.label, location.id)));
+    select.value = selected;
+  }
+  document.querySelectorAll('[data-location-path]').forEach(path => {
+    const warehouse = path.querySelector('[data-level="warehouse"]');
+    const store = path.querySelector('[data-level="store"]');
+    const shelf = path.querySelector('[data-level="shelf"]');
+    const prefix = path.dataset.locationPath;
+    const saved = prefix === 'source' ? {
+      warehouse: '{{ request.POST.source_warehouse|escapejs }}',
+      store: '{{ request.POST.source_store|escapejs }}',
+      shelf: '{{ request.POST.source_shelf|escapejs }}'
+    } : {
+      warehouse: '{{ request.POST.destination_warehouse|escapejs }}',
+      store: '{{ request.POST.destination_store|escapejs }}',
+      shelf: '{{ request.POST.destination_shelf|escapejs }}'
+    };
+    function updateShelves(selected = '') {
+      fill(shelf, locations.filter(loc => loc.kind === 'Shelf' && loc.parent === store.value), '— No shelf —', selected);
+      shelf.disabled = !store.value || shelf.options.length === 1;
+    }
+    function updateStores(selected = '', selectedShelf = '') {
+      fill(store, locations.filter(loc => loc.kind === 'Store' && loc.role === 'Internal' && loc.parent === warehouse.value), '— Stock directly in warehouse —', selected);
+      store.disabled = !warehouse.value || store.options.length === 1;
+      updateShelves(selectedShelf);
+    }
+    fill(warehouse, locations.filter(loc => loc.kind === 'Warehouse'), '— Select warehouse —', saved.warehouse);
+    updateStores(saved.store, saved.shelf);
+    warehouse.addEventListener('change', () => updateStores());
+    store.addEventListener('change', () => updateShelves());
+  });
+  const mode = document.getElementById('destination-mode');
+  const sourceWarehouse = document.getElementById('source-warehouse');
+  const front = document.getElementById('destination-front');
+  const storage = document.getElementById('storage-destination');
+  function updateDestination() {
+    const frontMode = mode.value === 'front';
+    document.getElementById('front-destination').hidden = !frontMode;
+    storage.hidden = frontMode;
+    front.required = frontMode;
+    const site = locations.find(loc => loc.id === sourceWarehouse.value)?.site;
+    [...front.options].forEach(option => { if (option.value) option.hidden = option.dataset.site !== site; });
+    if (front.selectedOptions[0]?.hidden) front.value = '';
+    storage.querySelector('[data-level="warehouse"]').required = !frontMode;
+  }
+  mode.addEventListener('change', updateDestination);
+  sourceWarehouse.addEventListener('change', updateDestination);
+  updateDestination();
+})();
+</script>
 {% endblock %}

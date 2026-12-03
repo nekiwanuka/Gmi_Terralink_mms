@@ -13,10 +13,11 @@
 </div>
 
 <div class="panel">
+<p class="muted">{% trans "A transfer changes the source and destination balances, but the total across all locations stays the same." %}</p>
 <table>
   <thead>
     <tr>
-      <th>{% trans "When" %}</th><th>{% trans "Kind" %}</th><th>{% trans "Item" %}</th><th>{% trans "Movement" %}</th><th>{% trans "Stock After" %}</th>
+      <th>{% trans "When" %}</th><th>{% trans "Kind" %}</th><th>{% trans "Item" %}</th><th>{% trans "Movement" %}</th><th>{% trans "Total after (all locations)" %}</th>
       <th>{% trans "From" %}</th><th>{% trans "To" %}</th><th>{% trans "Reference" %}</th><th>{% trans "Note" %}</th><th>{% trans "By" %}</th>
     </tr>
   </thead>
@@ -28,6 +29,7 @@
         <span class="badge {% if m.kind == 'Purchase' %}badge-green{% elif m.kind == 'Sale' %}badge-red{% elif m.kind == 'Transfer' %}badge-yellow{% else %}badge-secondary{% endif %}">
           {% trans m.kind %}
         </span>
+        {% if m.transfer_kind %}<div class="muted">{{ m.transfer_kind }}</div>{% endif %}
       </td>
       <td>{{ m.item.sku }} — {{ m.item.name }}</td>
       <td>
@@ -43,14 +45,14 @@
       <td><strong>{{ m.stock_after }}</strong> {{ m.item.unit }}</td>
       <td>
         {% if m.source %}
-          {{ m.source.code }}
-          <div class="muted">{% trans "After" %}: {{ m.source_stock_after }} {{ m.item.unit }}</div>
+          {{ m.source.path }}
+          <div><strong>{% trans "Remaining" %}: {{ m.source_stock_after }}</strong> {{ m.item.unit }}</div>
         {% else %}—{% endif %}
       </td>
       <td>
         {% if m.destination %}
-          {{ m.destination.code }}
-          <div class="muted">{% trans "After" %}: {{ m.destination_stock_after }} {{ m.item.unit }}</div>
+          {{ m.destination.path }}
+          <div><strong>{% trans "After" %}: {{ m.destination_stock_after }}</strong> {{ m.item.unit }}</div>
         {% else %}—{% endif %}
       </td>
       <td>{{ m.reference }}</td>

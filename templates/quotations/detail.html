@@ -68,6 +68,11 @@
     <form method="post" action="/quotations/{{ quote.pk }}/convert/">
       {% csrf_token %}
       <div class="form-row">
+        <div><label class="form-label" for="quote-front-store">{% trans "Front store / site" %}</label>
+          <select id="quote-front-store" name="front_store" required>
+            {% for front in front_stores %}<option value="{{ front.pk }}">{{ front.site.name }} / {{ front.name }}</option>{% endfor %}
+          </select>
+        </div>
         <div>
           <label class="form-label">{% trans "Est. Delivery Date" %}</label>
           <input type="date" name="estimated_delivery_date" class="form-input" />
