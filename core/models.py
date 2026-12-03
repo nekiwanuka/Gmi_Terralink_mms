@@ -1082,7 +1082,7 @@ class Brand(models.Model):
         return self.name
 
 
-class Site(models.Model):
+class BusinessLocation(models.Model):
     name = models.CharField(max_length=120)
     code = models.CharField(max_length=3, unique=True)
 
@@ -1093,7 +1093,35 @@ class Site(models.Model):
         super().clean()
         self.code = (self.code or "").upper()
         if not re.fullmatch(r"[A-Z]{3}", self.code):
+            raise ValidationError({"code": "Use a unique three-letter location code."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Site(models.Model):
+    name = models.CharField(max_length=120)
+    code = models.CharField(max_length=3, unique=True)
+    location = models.ForeignKey(
+        BusinessLocation, on_delete=models.PROTECT, related_name="sites"
+    )
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+    def clean(self):
+        super().clean()
+        self.code = (self.code or "").upper()
+        if not re.fullmatch(r"[A-Z]{3}", self.code):
             raise ValidationError({"code": "Use a unique three-letter site code."})
+        if self.pk:
+            original_location_id = Site.objects.filter(pk=self.pk).values_list(
+                "location_id", flat=True
+            ).first()
+            if (original_location_id and original_location_id != self.location_id
+                    and Location.objects.filter(site_id=self.pk).exists()):
+                raise ValidationError({"location": "Move the site's stock places before changing its location."})
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -1113,7 +1141,7 @@ class Location(models.Model):
     ]
     ROLE_INTERNAL = "Internal"
     ROLE_FRONT = "Front"
-    ROLE_CHOICES = [(ROLE_INTERNAL, "Warehouse store"), (ROLE_FRONT, "Front store")]
+    ROLE_CHOICES = [(ROLE_INTERNAL, "Partition store"), (ROLE_FRONT, "Front store")]
 
     name = models.CharField(max_length=120)
     code = models.CharField(max_length=40, unique=True)
@@ -1121,6 +1149,10 @@ class Location(models.Model):
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_INTERNAL)
     site = models.ForeignKey(
         Site, on_delete=models.PROTECT, null=True, blank=True, related_name="locations"
+    )
+    geographic_location = models.ForeignKey(
+        BusinessLocation, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="stock_places",
     )
     parent = models.ForeignKey(
         "self",
@@ -1135,13 +1167,11 @@ class Location(models.Model):
     class Meta:
         ordering = ["kind", "name"]
         constraints = [models.UniqueConstraint(
-            fields=["site"], condition=Q(kind="Store", role="Front"),
-            name="one_front_store_per_site",
+            fields=["geographic_location"], condition=Q(kind="Store", role="Front"),
+            name="one_front_store_per_location",
         )]
 
     def __str__(self):
-        if self.parent_id:
-            return f"{self.parent.code} / {self.code}"
         return self.code
 
     def clean(self):
@@ -1149,26 +1179,40 @@ class Location(models.Model):
         if self.kind != self.KIND_STORE and self.role != self.ROLE_INTERNAL:
             raise ValidationError({"role": "Only stores can be front stores."})
         if self.parent_id:
-            parent_site_id = Location.objects.filter(pk=self.parent_id).values_list(
-                "site_id", flat=True
-            ).first()
-            if not self.site_id:
-                self.site_id = parent_site_id
-            elif parent_site_id and self.site_id != parent_site_id:
-                raise ValidationError({"site": "Parent and child must be at the same site."})
-        if not self.site_id:
-            self.site = get_main_site()
+            parent = Location.objects.select_related("site").filter(pk=self.parent_id).first()
+            if parent:
+                if self.site_id and self.site_id != parent.site_id:
+                    raise ValidationError({"site": "Parent and child must be at the same site."})
+                if self.geographic_location_id and self.geographic_location_id != parent.geographic_location_id:
+                    raise ValidationError({"geographic_location": "Parent and child must be at the same location."})
+                self.site_id = parent.site_id
+                self.geographic_location_id = parent.geographic_location_id
         if self.kind == self.KIND_STORE and self.role == self.ROLE_FRONT:
             if self.parent_id:
-                raise ValidationError({"parent": "A front store belongs to a site, not a warehouse."})
+                raise ValidationError({"parent": "A front store belongs to a location, not a warehouse."})
+            if self.site_id and not self.geographic_location_id:
+                self.geographic_location_id = self.site.location_id
+            if not self.geographic_location_id:
+                raise ValidationError({"geographic_location": "Select a location for the front store."})
+            self.site = None
             return
+        if self.parent_id and parent and parent.role == self.ROLE_FRONT:
+            if self.kind != self.KIND_SHELF:
+                raise ValidationError({"kind": "Only a shelf can be inside a front store."})
+            self.site = None
+            return
+        if not self.site_id:
+            self.site = get_main_site()
+        if self.geographic_location_id and self.geographic_location_id != self.site.location_id:
+            raise ValidationError({"geographic_location": "Warehouse and site must be in the same location."})
+        self.geographic_location_id = self.site.location_id
         expected_parent = {
             self.KIND_WAREHOUSE: None,
             self.KIND_STORE: self.KIND_WAREHOUSE,
             self.KIND_SHELF: self.KIND_STORE,
         }
         if self.kind not in expected_parent:
-            raise ValidationError({"kind": "Use a warehouse, store, or shelf."})
+            raise ValidationError({"kind": "Use a warehouse, partition store, front store, or shelf."})
         parent_kind = expected_parent[self.kind]
         if parent_kind is None and self.parent_id:
             raise ValidationError({"parent": "A warehouse cannot have a parent."})
@@ -1187,6 +1231,12 @@ class Location(models.Model):
 
     @property
     def path(self):
+        """Compact visible stock address; generated codes already encode ancestry."""
+        return self.code
+
+    @property
+    def full_path(self):
+        """Expanded ancestry for tooltips and legacy manually assigned codes."""
         parts = [self.code]
         parent = self.parent
         while parent is not None:
@@ -1194,6 +1244,8 @@ class Location(models.Model):
             parent = parent.parent
         if self.site_id:
             parts.append(self.site.code)
+        if self.geographic_location_id:
+            parts.append(self.geographic_location.code)
         return " / ".join(reversed(parts))
 
     @property
@@ -1209,7 +1261,7 @@ class Location(models.Model):
 
     @classmethod
     def valid_stock_locations(cls):
-        """Only warehouse -> store -> shelf paths can receive new stock."""
+        """Warehouse, partition store, shelf, and front-store paths receive stock."""
         return cls.objects.filter(
             Q(kind=cls.KIND_WAREHOUSE, parent__isnull=True)
             | Q(kind=cls.KIND_STORE, parent__kind=cls.KIND_WAREHOUSE,
@@ -1227,13 +1279,13 @@ class Location(models.Model):
         return cls.objects.filter(kind=cls.KIND_STORE, role=cls.ROLE_FRONT)
 
     @classmethod
-    def next_code(cls, *, site, kind, parent=None, role=ROLE_INTERNAL):
+    def next_code(cls, *, site=None, geographic_location=None, kind, parent=None, role=ROLE_INTERNAL):
         if kind in (cls.KIND_STORE, cls.KIND_SHELF) and role != cls.ROLE_FRONT and parent is None:
-            raise ValidationError("Select the parent warehouse or store.")
-        if kind == cls.KIND_WAREHOUSE:
-            prefix = f"{site.code}-W"
-        elif role == cls.ROLE_FRONT and kind == cls.KIND_STORE:
-            prefix = f"{site.code}-F"
+            raise ValidationError("Select the parent warehouse or partition store.")
+        if role == cls.ROLE_FRONT and kind == cls.KIND_STORE:
+            prefix = f"{geographic_location.code}-F"
+        elif kind == cls.KIND_WAREHOUSE:
+            prefix = f"{site.location.code}-{site.code}-W"
         elif kind == cls.KIND_STORE:
             prefix = f"{parent.code}-S"
         else:
@@ -1322,19 +1374,29 @@ class StockMovement(TimeStampedModel):
 
 
 def get_main_site():
-    site, _ = Site.objects.get_or_create(code="MNS", defaults={"name": "Main Site"})
+    location, _ = BusinessLocation.objects.get_or_create(
+        code="MNS", defaults={"name": "Main Location"}
+    )
+    site, _ = Site.objects.get_or_create(
+        code="MNS", defaults={"name": "Main Site", "location": location}
+    )
     return site
 
 
 def get_main_warehouse():
     """Return the system's default warehouse, creating it on first call."""
+    existing = Location.objects.filter(is_default_warehouse=True).first()
+    if existing:
+        return existing
+    main_site = get_main_site()
     loc, _ = Location.objects.get_or_create(
         is_default_warehouse=True,
         defaults={
             "name": "Main Warehouse",
             "code": "MAIN-WH",
             "kind": Location.KIND_WAREHOUSE,
-            "site": get_main_site(),
+            "site": main_site,
+            "geographic_location": main_site.location,
         },
     )
     return loc
@@ -1342,6 +1404,10 @@ def get_main_warehouse():
 
 def get_main_store():
     """Return the system's default selling store, creating it on first call."""
+    existing = Location.objects.filter(is_default_store=True).first()
+    if existing:
+        return existing
+    main_warehouse = get_main_warehouse()
     loc, _ = Location.objects.get_or_create(
         is_default_store=True,
         defaults={
@@ -1349,7 +1415,7 @@ def get_main_store():
             "code": "MAIN-STORE",
             "kind": Location.KIND_STORE,
             "role": Location.ROLE_FRONT,
-            "site": get_main_warehouse().site,
+            "geographic_location": main_warehouse.geographic_location,
         },
     )
     return loc
@@ -1373,12 +1439,14 @@ def classify_transfer(source, destination):
                     or source.kind == Location.KIND_SHELF and source.parent.role == Location.ROLE_FRONT)
     destination_front = (destination.kind == Location.KIND_STORE and destination.role == Location.ROLE_FRONT
                          or destination.kind == Location.KIND_SHELF and destination.parent.role == Location.ROLE_FRONT)
-    if source.site_id != destination.site_id:
-        return "Between sites"
+    if source.geographic_location_id != destination.geographic_location_id:
+        return "Between locations"
     if destination_front and source.warehouse:
         return "Warehouse to front store"
     if source_front and destination.warehouse:
         return "Front store to warehouse"
+    if source.site_id != destination.site_id:
+        return "Between sites"
     source_warehouse = source.warehouse
     destination_warehouse = destination.warehouse
     if source_warehouse and destination_warehouse and source_warehouse.pk != destination_warehouse.pk:
@@ -1542,15 +1610,26 @@ class StockRequest(models.Model):
     def __str__(self):
         return f"REQ-{self.pk} {self.item.sku} x{self.quantity}"
 
+    def clean(self):
+        super().clean()
+        if self.source_id and self.source.warehouse is None:
+            raise ValidationError("A stock request must come from a warehouse, partition store, or shelf.")
+        if self.destination_id and (
+            self.destination.kind != Location.KIND_STORE
+            or self.destination.role != Location.ROLE_FRONT
+        ):
+            raise ValidationError("A stock request can only deliver to a front store.")
+        if self.source_id and self.destination_id and (
+            self.source.geographic_location_id != self.destination.geographic_location_id
+        ):
+            raise ValidationError("A front store can only request stock from its own location.")
+
 
 @transaction.atomic
 def fulfill_stock_request(req, user=None):
     if req.status != StockRequest.STATUS_APPROVED:
         raise ValidationError("Only approved requests can be fulfilled.")
-    if (req.destination.kind == Location.KIND_STORE
-            and req.destination.role == Location.ROLE_FRONT
-            and req.source.site_id != req.destination.site_id):
-        raise ValidationError("A front store can only receive a request from its own site.")
+    req.clean()
     mv = record_stock_movement(
         kind=StockMovement.KIND_TRANSFER,
         item=req.item,

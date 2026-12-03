@@ -3,6 +3,7 @@ from django.utils.html import format_html
 
 from .models import (
     BusinessProfile,
+    BusinessLocation,
     Brand,
     Category,
     Client,
@@ -93,10 +94,17 @@ class BrandAdmin(admin.ModelAdmin):
     search_fields = ("name",)
 
 
-@admin.register(Site)
-class SiteAdmin(admin.ModelAdmin):
+@admin.register(BusinessLocation)
+class BusinessLocationAdmin(admin.ModelAdmin):
     list_display = ("code", "name")
     search_fields = ("code", "name")
+
+
+@admin.register(Site)
+class SiteAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "location")
+    list_filter = ("location",)
+    search_fields = ("code", "name", "location__name")
 
 
 @admin.register(Location)
@@ -107,12 +115,13 @@ class LocationAdmin(admin.ModelAdmin):
         "kind",
         "role",
         "site",
+        "geographic_location",
         "parent",
         "is_default_warehouse",
         "is_default_store",
     )
-    list_filter = ("kind", "role", "site", "is_default_warehouse", "is_default_store")
-    search_fields = ("code", "name", "site__name", "parent__code", "parent__name")
+    list_filter = ("kind", "role", "geographic_location", "site", "is_default_warehouse", "is_default_store")
+    search_fields = ("code", "name", "site__name", "geographic_location__name", "parent__code", "parent__name")
 
 
 @admin.register(Quotation)

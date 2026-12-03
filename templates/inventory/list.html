@@ -5,7 +5,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
   <div>
     <h2>{% trans "Inventory Ledger" %}</h2>
-    <p class="muted">{% trans "Balances roll up within each site. Front stores are separate from warehouse totals; physical stock is counted once." %}</p>
+    <p class="muted">{% trans "Balances roll up from shelves through partition stores and warehouses within each site. Front stores belong to the location separately; physical stock is counted once." %}</p>
   </div>
   {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}
   <a href="/inventory/new/" class="btn btn-primary">+ {% trans "Stock Warehouse" %}</a>

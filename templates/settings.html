@@ -131,7 +131,6 @@
         </div>
         <div class="toggle-row">
           <label class="checkline"><input type="checkbox" name="is_active" checked /> {% trans "Active" %}</label>
-          <label class="checkline"><input type="checkbox" name="is_staff" /> {% trans "Admin panel" %}</label>
         </div>
       </div>
       <label class="form-label">{% trans "Permissions" %}</label>
@@ -173,10 +172,10 @@
           </td>
           <td>
             {% if up.user.is_active %}<span class="badge badge-green">{% trans "Active" %}</span>{% else %}<span class="badge badge-red">{% trans "Inactive" %}</span>{% endif %}
-            {% if up.user.is_staff %}<span class="badge badge-yellow">{% trans "Admin panel" %}</span>{% endif %}
+            {% if up.user.is_superuser %}<span class="badge badge-yellow">{% trans "Admin panel" %}</span>{% endif %}
           </td>
           <td>
-            {% if can_manage_users %}
+            {% if up.can_edit %}
             <form method="post" class="inline-form">
               {% csrf_token %}
               <input type="hidden" name="action" value="update_user" />
@@ -201,12 +200,11 @@
               </div>
               <div class="user-edit-flags">
                 <label class="checkline"><input type="checkbox" name="is_active" {% if up.user.is_active %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Active" %}</label>
-                <label class="checkline"><input type="checkbox" name="is_staff" {% if up.user.is_staff %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Admin panel" %}</label>
                 <button type="submit" class="btn btn-primary btn-sm">{% trans "Save" %}</button>
               </div>
             </form>
             {% else %}
-              <span class="muted">{% trans "Superuser only" %}</span>
+              <span class="muted">{% trans "Admin only" %}</span>
             {% endif %}
           </td>
         </tr>

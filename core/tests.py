@@ -10,6 +10,7 @@ from .access import set_user_role_permissions, user_effective_roles
 from .forms import InventoryItemForm
 from .models import (
     Brand,
+    BusinessLocation,
     BusinessProfile,
     Category,
     Client,
@@ -84,7 +85,8 @@ class StockHierarchyTests(TestCase):
         )
         self.client.force_login(self.user)
         Location.objects.filter(is_default_warehouse=True).update(is_default_warehouse=False)
-        self.site = Site.objects.create(name="Kampala", code="KAM")
+        self.area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        self.site = Site.objects.create(name="Central Branch", code="CEN", location=self.area)
         self.warehouse = Location.objects.create(
             name="Kampala", code="KLA-WH", kind=Location.KIND_WAREHOUSE,
             is_default_warehouse=True, site=self.site,
@@ -116,7 +118,8 @@ class StockHierarchyTests(TestCase):
             Location(name="Nested", code="NESTED", kind=Location.KIND_WAREHOUSE,
                      parent=self.east).full_clean()
         self.shelf.full_clean()
-        self.assertEqual(self.shelf.path, "KAM / KLA-WH / EAST / SHELF-1")
+        self.assertEqual(self.shelf.path, "SHELF-1")
+        self.assertEqual(self.shelf.full_path, "KAM / CEN / KLA-WH / EAST / SHELF-1")
         self.assertContains(self.client.get("/inventory/locations/"), 'data-kind="Store"')
         self.assertContains(self.client.get("/inventory/requests/new/"), 'data-parent="')
         self.client.post("/inventory/locations/", {
@@ -159,12 +162,62 @@ class StockHierarchyTests(TestCase):
         self.assertEqual(
             {entry["path"]: entry["quantity"] for entry in ledger_item.location_balances},
             {
-                "KAM / KLA-WH": 800,
-                "KAM / KLA-WH / EAST": 800,
-                "KAM / KLA-WH / EAST / SHELF-1": 800,
-                "KAM / FRONT": 200,
+                "KLA-WH": 800,
+                "EAST": 800,
+                "SHELF-1": 800,
+                "FRONT": 200,
             },
         )
+
+    def test_stock_requests_only_replenish_front_stores(self):
+        page = self.client.get("/inventory/requests/new/")
+        self.assertContains(page, 'name="destination_front"')
+        self.assertNotContains(page, 'name="destination_mode"')
+        self.assertNotContains(page, 'name="destination_warehouse"')
+        self.assertContains(page, "For storage moves, use Warehouse Transfer.")
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=20,
+            destination=self.shelf,
+        )
+        storage_request = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 5,
+            "source_warehouse": self.warehouse.pk,
+            "source_store": self.east.pk, "source_shelf": self.shelf.pk,
+            "destination_mode": "storage",
+            "destination_warehouse": self.warehouse.pk,
+        })
+        self.assertEqual(storage_request.status_code, 200)
+        self.assertFalse(StockRequest.objects.exists())
+        self.assertContains(storage_request, "Stock requests can only replenish a front store.")
+        missing_front = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 5,
+            "source_warehouse": self.warehouse.pk,
+            "source_store": self.east.pk, "source_shelf": self.shelf.pk,
+        })
+        self.assertEqual(missing_front.status_code, 200)
+        self.assertContains(missing_front, "Select a front store at the source location.")
+        self.assertFalse(StockRequest.objects.exists())
+        front_request = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 5,
+            "source_warehouse": self.warehouse.pk,
+            "source_store": self.east.pk, "source_shelf": self.shelf.pk,
+            "destination_front": self.front.pk,
+        })
+        self.assertRedirects(front_request, "/inventory/requests/")
+        self.assertEqual(StockRequest.objects.get().destination, self.front)
+
+    def test_old_storage_request_cannot_be_fulfilled(self):
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=20,
+            destination=self.shelf,
+        )
+        old_request = StockRequest.objects.create(
+            item=self.item, quantity=5, source=self.shelf,
+            destination=self.warehouse, status=StockRequest.STATUS_APPROVED,
+        )
+        with self.assertRaises(ValidationError):
+            fulfill_stock_request(old_request, self.user)
+        self.assertEqual(get_stock_quantity(self.item, self.shelf), 20)
 
     def test_request_rejects_mismatched_store_and_parent_without_direct_stock(self):
         other_warehouse = Location.objects.create(
@@ -270,15 +323,37 @@ class StockHierarchyTests(TestCase):
             name="Kampala Warehouse Two", code="KAM-W02",
             kind=Location.KIND_WAREHOUSE, site=self.site,
         )
-        mbale = Site.objects.create(name="Mbale", code="MBA")
+        mbale_area = BusinessLocation.objects.create(name="Mbale", code="MBA")
+        mbale = Site.objects.create(name="Mbale Branch", code="MBL", location=mbale_area)
         mbale_warehouse = Location.objects.create(
             name="Mbale Warehouse", code="MBA-W01",
             kind=Location.KIND_WAREHOUSE, site=mbale,
         )
-        self.assertEqual(Location.next_code(site=self.site, kind=Location.KIND_WAREHOUSE), "KAM-W01")
+        self.assertEqual(Location.next_code(site=self.site, kind=Location.KIND_WAREHOUSE), "KAM-CEN-W01")
         self.assertEqual(classify_transfer(self.shelf, second), "Between warehouses")
         self.assertEqual(classify_transfer(self.shelf, self.front), "Warehouse to front store")
-        self.assertEqual(classify_transfer(self.shelf, mbale_warehouse), "Between sites")
+        self.assertEqual(classify_transfer(self.shelf, mbale_warehouse), "Between locations")
+        east_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)
+        east_wh = Location.objects.create(name="East Yard Warehouse", code="KAM-EAS-W01",
+                                          kind=Location.KIND_WAREHOUSE, site=east_site)
+        self.assertEqual(classify_transfer(self.shelf, east_wh), "Between sites")
+        self.assertEqual(classify_transfer(east_wh, self.front), "Warehouse to front store")
+        record_stock_movement(kind="Purchase", item=self.item, quantity=10,
+                              destination=east_wh)
+        same_location_request = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 5,
+            "source_area": self.area.pk, "source_site": east_site.pk,
+            "source_warehouse": east_wh.pk,
+            "destination_mode": "front", "destination_front": self.front.pk,
+        })
+        self.assertRedirects(same_location_request, "/inventory/requests/")
+        self.assertEqual(StockRequest.objects.filter(source=east_wh, destination=self.front).count(), 1)
+        req = StockRequest.objects.get(source=east_wh, destination=self.front)
+        req.status = StockRequest.STATUS_APPROVED
+        req.save(update_fields=["status"])
+        fulfill_stock_request(req, self.user)
+        self.assertEqual(get_stock_quantity(self.item, east_wh), 5)
+        self.assertEqual(get_stock_quantity(self.item, self.front), 5)
         with self.assertRaises(ValidationError):
             Location.objects.create(name="Another Front", code="KAM-F02", kind="Store",
                                     role=Location.ROLE_FRONT, site=self.site)
@@ -290,7 +365,7 @@ class StockHierarchyTests(TestCase):
             "destination_mode": "front", "destination_front": self.front.pk,
         })
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(StockRequest.objects.exists())
+        self.assertEqual(StockRequest.objects.filter(source=mbale_warehouse).count(), 0)
 
     def test_sale_uses_chosen_front_store_balance(self):
         record_stock_movement(kind="Purchase", item=self.item, quantity=12,
@@ -321,18 +396,19 @@ class StockHierarchyTests(TestCase):
         self.assertRedirects(self.client.post("/inventory/locations/", {
             "name": "Warehouse Two", "site": self.site.pk, "kind": "Warehouse",
         }), "/inventory/locations/")
-        warehouse = Location.objects.get(code="KAM-W01")
+        warehouse = Location.objects.get(code="KAM-CEN-W01")
         self.client.post("/inventory/locations/", {
             "name": "Parts Store", "site": self.site.pk, "kind": "Store",
             "role": "Internal", "parent": warehouse.pk,
         })
-        store = Location.objects.get(code="KAM-W01-S01")
+        store = Location.objects.get(code="KAM-CEN-W01-S01")
         self.client.post("/inventory/locations/", {
             "name": "Socket Shelf", "site": self.site.pk, "kind": "Shelf",
             "parent": store.pk,
         })
-        shelf = Location.objects.get(code="KAM-W01-S01-H01")
-        self.assertEqual(shelf.path, "KAM / KAM-W01 / KAM-W01-S01 / KAM-W01-S01-H01")
+        shelf = Location.objects.get(code="KAM-CEN-W01-S01-H01")
+        self.assertEqual(shelf.path, "KAM-CEN-W01-S01-H01")
+        self.assertEqual(shelf.full_path, "KAM / CEN / KAM-CEN-W01 / KAM-CEN-W01-S01 / KAM-CEN-W01-S01-H01")
 
     def test_site_code_can_be_set_without_changing_stock_location_codes(self):
         record_stock_movement(kind="Purchase", item=self.item, quantity=4,
@@ -346,7 +422,8 @@ class StockHierarchyTests(TestCase):
         self.assertEqual(self.site.code, "KLC")
         self.assertEqual(self.shelf.code, "SHELF-1")
         self.assertEqual(get_stock_quantity(self.item, self.shelf), 4)
-        self.assertTrue(self.shelf.path.startswith("KLC /"))
+        self.assertEqual(self.shelf.path, "SHELF-1")
+        self.assertTrue(self.shelf.full_path.startswith("KAM / KLC /"))
 
 
 class InventoryClassificationTests(TestCase):
@@ -507,22 +584,22 @@ class UserPermissionManagementTests(TestCase):
 
     def test_checked_permissions_are_authoritative_after_update(self):
         user = self.User.objects.create_user(username="manager", password="pass")
-        user.profile.role = UserProfile.ROLE_ADMIN
+        user.profile.role = UserProfile.ROLE_FINANCE
         user.profile.save(update_fields=["role"])
 
         self.assertIn(UserProfile.ROLE_FINANCE, user_effective_roles(user))
 
         set_user_role_permissions(
-            user, [UserProfile.ROLE_SALES], UserProfile.ROLE_ADMIN
+            user, [UserProfile.ROLE_SALES], UserProfile.ROLE_FINANCE
         )
 
         self.assertEqual(
             user_effective_roles(user),
-            {UserProfile.ROLE_ADMIN, UserProfile.ROLE_SALES},
+            {UserProfile.ROLE_FINANCE, UserProfile.ROLE_SALES},
         )
-        self.assertNotIn(UserProfile.ROLE_FINANCE, user_effective_roles(user))
+        self.assertNotIn(UserProfile.ROLE_WAREHOUSE, user_effective_roles(user))
 
-    def test_non_superuser_cannot_manage_users_from_settings(self):
+    def test_owner_manages_business_users_but_cannot_grant_admin(self):
         owner = self.User.objects.create_user(username="owner-role", password="pass")
         owner.profile.role = UserProfile.ROLE_OWNER
         owner.profile.save(update_fields=["role"])
@@ -531,19 +608,73 @@ class UserPermissionManagementTests(TestCase):
         )
         self.client.force_login(owner)
 
+        self.assertIn(UserProfile.ROLE_FINANCE, user_effective_roles(owner))
+        self.assertContains(self.client.get("/settings/"), 'name="username"')
+        self.assertNotContains(self.client.get("/settings/"), 'href="/admin/"')
+        self.assertEqual(self.client.get("/admin/").status_code, 403)
+
         response = self.client.post(
             "/settings/",
             {
                 "action": "create_user",
-                "username": "blocked",
+                "username": "sales-user",
                 "password": "secret123",
                 "password_confirm": "secret123",
                 "role": UserProfile.ROLE_SALES,
                 "permissions": [UserProfile.ROLE_SALES],
                 "is_active": "on",
+                "is_staff": "on",
             },
             follow=True,
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(self.User.objects.filter(username="blocked").exists())
+        sales_user = self.User.objects.get(username="sales-user")
+        self.assertFalse(sales_user.is_staff)
+        self.assertFalse(sales_user.is_superuser)
+        self.client.post("/settings/", {
+            "action": "create_user", "username": "blocked-admin",
+            "password": "secret123", "password_confirm": "secret123",
+            "role": UserProfile.ROLE_ADMIN,
+        })
+        self.assertFalse(self.User.objects.filter(username="blocked-admin").exists())
+        self.client.post("/settings/", {
+            "action": "update_user", "user_id": sales_user.pk,
+            "role": UserProfile.ROLE_SALES,
+            "permissions": [UserProfile.ROLE_ADMIN],
+        })
+        sales_user.refresh_from_db()
+        self.assertFalse(sales_user.is_superuser)
+        self.assertNotIn(UserProfile.ROLE_ADMIN,
+                         set(sales_user.groups.values_list("name", flat=True)))
+        self.client.post("/settings/", {
+            "action": "update_user", "user_id": self.superuser.pk,
+            "role": UserProfile.ROLE_SALES,
+        })
+        self.superuser.refresh_from_db()
+        self.assertTrue(self.superuser.is_superuser)
+
+    def test_admin_role_has_all_access_including_admin_panel(self):
+        self.client.force_login(self.superuser)
+        self.client.post("/settings/", {
+            "action": "create_user", "username": "system-admin",
+            "password": "secret123", "password_confirm": "secret123",
+            "role": UserProfile.ROLE_ADMIN, "is_active": "on",
+        })
+        admin_user = self.User.objects.get(username="system-admin")
+        self.assertTrue(admin_user.is_superuser)
+        self.assertTrue(admin_user.is_staff)
+        self.assertEqual(admin_user.profile.role, UserProfile.ROLE_ADMIN)
+        self.assertIn(UserProfile.ROLE_WAREHOUSE, user_effective_roles(admin_user))
+        self.client.force_login(admin_user)
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
+        self.assertContains(self.client.get("/settings/"), 'href="/admin/"')
+
+    def test_owner_with_legacy_staff_flag_still_cannot_open_admin(self):
+        owner = self.User.objects.create_user(
+            username="old-staff-owner", password="pass", is_staff=True,
+        )
+        owner.profile.role = UserProfile.ROLE_OWNER
+        owner.profile.save(update_fields=["role"])
+        self.client.force_login(owner)
+        self.assertEqual(self.client.get("/admin/").status_code, 403)

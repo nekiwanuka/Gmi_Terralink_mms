@@ -39,6 +39,7 @@ from .forms import (
 from .models import (
     ActionRequest,
     BusinessProfile,
+    BusinessLocation,
     Brand,
     Category,
     Client,
@@ -426,7 +427,13 @@ def switch_currency(request):
 def settings_page(request):
     profile = _get_profile()
     User = get_user_model()
-    if request.user.is_superuser:
+    can_manage_users = (
+        request.user.is_superuser
+        or get_user_primary_role(request.user) == UserProfile.ROLE_OWNER
+        or UserProfile.ROLE_OWNER in get_selected_role_permissions(request.user)
+    )
+    can_manage_admins = request.user.is_superuser
+    if can_manage_users:
         ensure_role_permission_groups()
     users = (
         UserProfile.objects.select_related("user")
@@ -472,8 +479,8 @@ def settings_page(request):
             profile.save()
             messages.success(request, "Business profile updated.")
         elif act == "create_user":
-            if not request.user.is_superuser:
-                messages.error(request, "Only the superuser can create users.")
+            if not can_manage_users:
+                messages.error(request, "You cannot create users.")
                 return redirect("settings")
             username = request.POST.get("username", "").strip()
             email = request.POST.get("email", "").strip()
@@ -495,6 +502,12 @@ def settings_page(request):
             if new_role not in role_value_set():
                 messages.error(request, "Choose a valid role.")
                 return redirect("settings")
+            if not can_manage_admins and (new_role == UserProfile.ROLE_ADMIN
+                    or UserProfile.ROLE_ADMIN in selected_permissions):
+                messages.error(request, "Only an Admin can grant Admin access.")
+                return redirect("settings")
+            admin_grant = (new_role == UserProfile.ROLE_ADMIN
+                           or UserProfile.ROLE_ADMIN in selected_permissions)
             user = User.objects.create_user(
                 username=username,
                 email=email,
@@ -502,7 +515,8 @@ def settings_page(request):
                 first_name=first_name,
                 last_name=last_name,
                 is_active=request.POST.get("is_active") == "on",
-                is_staff=request.POST.get("is_staff") == "on",
+                is_staff=admin_grant,
+                is_superuser=admin_grant,
             )
             profile_obj, _created = UserProfile.objects.get_or_create(user=user)
             profile_obj.role = new_role
@@ -510,8 +524,8 @@ def settings_page(request):
             set_user_role_permissions(user, selected_permissions, new_role)
             messages.success(request, f"User {user.username} created.")
         elif act == "update_user":
-            if not request.user.is_superuser:
-                messages.error(request, "Only the superuser can update users.")
+            if not can_manage_users:
+                messages.error(request, "You cannot update users.")
                 return redirect("settings")
             user_id = request.POST.get("user_id")
             new_role = request.POST.get("role")
@@ -520,15 +534,26 @@ def settings_page(request):
                 messages.error(request, "Choose a valid role.")
                 return redirect("settings")
             user = get_object_or_404(User, pk=user_id)
+            if not can_manage_admins and (user.is_superuser
+                    or user.profile.role == UserProfile.ROLE_ADMIN
+                    or UserProfile.ROLE_ADMIN in get_selected_role_permissions(user)
+                    or new_role == UserProfile.ROLE_ADMIN
+                    or UserProfile.ROLE_ADMIN in selected_permissions):
+                messages.error(request, "Only an Admin can manage Admin users or permissions.")
+                return redirect("settings")
+            old_admin_grant = (user.profile.role == UserProfile.ROLE_ADMIN
+                               or UserProfile.ROLE_ADMIN in get_selected_role_permissions(user))
+            admin_grant = (new_role == UserProfile.ROLE_ADMIN
+                           or UserProfile.ROLE_ADMIN in selected_permissions)
             user.email = request.POST.get("email", "").strip()
             user.first_name = request.POST.get("first_name", "").strip()
             user.last_name = request.POST.get("last_name", "").strip()
             if user == request.user:
                 user.is_active = True
-                user.is_staff = True
             else:
                 user.is_active = request.POST.get("is_active") == "on"
-                user.is_staff = request.POST.get("is_staff") == "on"
+            user.is_superuser = admin_grant or (user.is_superuser and not old_admin_grant)
+            user.is_staff = user.is_superuser
             user.save(
                 update_fields=[
                     "email",
@@ -536,6 +561,7 @@ def settings_page(request):
                     "last_name",
                     "is_active",
                     "is_staff",
+                    "is_superuser",
                 ]
             )
             profile_obj, _created = UserProfile.objects.get_or_create(user=user)
@@ -549,6 +575,13 @@ def settings_page(request):
         user_profile.assigned_role_permissions = sorted(
             selected_permissions or user_effective_roles(user_profile.user)
         )
+        user_profile.can_edit = can_manage_users and (
+            can_manage_admins or not (
+                user_profile.user.is_superuser
+                or user_profile.role == UserProfile.ROLE_ADMIN
+                or UserProfile.ROLE_ADMIN in selected_permissions
+            )
+        )
     return render(
         request,
         "settings.html",
@@ -556,8 +589,13 @@ def settings_page(request):
             "profile": profile,
             "currency_choices": BusinessProfile.CURRENCY_CHOICES,
             "users": users,
-            "role_choices": UserProfile.ROLE_CHOICES,
-            "can_manage_users": request.user.is_superuser,
+            "role_choices": (
+                UserProfile.ROLE_CHOICES if can_manage_admins else
+                [choice for choice in UserProfile.ROLE_CHOICES
+                 if choice[0] != UserProfile.ROLE_ADMIN]
+            ),
+            "can_manage_users": can_manage_users,
+            "can_manage_admins": can_manage_admins,
         },
     )
 
@@ -800,7 +838,7 @@ def inventory_list(request):
     )
     location_paths = {location.pk: location.path for location in locations}
     deepest_first = sorted(
-        locations, key=lambda location: location_paths[location.pk].count(" / "),
+        locations, key=lambda location: location.full_path.count(" / "),
         reverse=True,
     )
     items = list(
@@ -811,7 +849,8 @@ def inventory_list(request):
         item.stock_on_hand = sum(direct.values())
         site_totals = {}
         for location in locations:
-            key = (location.site.code, location.site.name)
+            key = ((location.site.code, location.site.name) if location.site_id else
+                   (location.geographic_location.code, "Front store"))
             site_totals[key] = site_totals.get(key, 0) + direct.get(location.pk, 0)
         item.site_balances = [(f"{code} / {name}", quantity)
                               for (code, name), quantity in site_totals.items() if quantity]
@@ -921,7 +960,7 @@ def sales_list(request):
 def sales_create(request):
     clients = Client.objects.all().order_by("name")
     default_store = get_main_store()
-    front_stores = Location.front_stores().select_related("site").order_by("site__name")
+    front_stores = Location.front_stores().select_related("geographic_location").order_by("geographic_location__name")
     store_id = request.POST.get("front_store") if request.method == "POST" else request.GET.get("front_store")
     store = Location.front_stores().filter(pk=store_id).first() if store_id else default_store
     if store is None:
@@ -1391,7 +1430,7 @@ def quotation_detail(request, pk):
             "status_choices": Quotation.STATUS_CHOICES,
             "converted_invoice": converted_invoice,
             "converted_receipts": converted_receipts,
-            "front_stores": Location.front_stores().select_related("site").order_by("site__name"),
+            "front_stores": Location.front_stores().select_related("geographic_location").order_by("geographic_location__name"),
         },
     )
 
@@ -1645,6 +1684,18 @@ def reports_overview(request):
 @role_required("Owner", "Warehouse", "Operations")
 def locations_list(request):
     if request.method == "POST":
+        if request.POST.get("action") == "geographic_location":
+            try:
+                name = (request.POST.get("name") or "").strip()
+                if not name:
+                    raise ValidationError("Enter a location name.")
+                BusinessLocation.objects.create(
+                    name=name, code=(request.POST.get("code") or "").strip().upper()
+                )
+                messages.success(request, "Location added.")
+            except (ValidationError, IntegrityError) as exc:
+                messages.error(request, str(exc))
+            return redirect("locations_list")
         if request.POST.get("action") == "rename_site":
             site = get_object_or_404(Site, pk=request.POST.get("site_id"))
             name = (request.POST.get("name") or "").strip()
@@ -1672,31 +1723,40 @@ def locations_list(request):
             try:
                 if not name:
                     raise ValidationError("Enter a site name.")
-                Site.objects.create(name=name, code=code)
+                geographic_location = get_object_or_404(
+                    BusinessLocation, pk=request.POST.get("geographic_location")
+                )
+                Site.objects.create(name=name, code=code, location=geographic_location)
                 messages.success(request, f"Site {code} added.")
             except (ValidationError, IntegrityError) as exc:
                 messages.error(request, str(exc))
             return redirect("locations_list")
         name = (request.POST.get("name") or "").strip()
-        code = (request.POST.get("code") or "").strip()
         kind = request.POST.get("kind") or Location.KIND_WAREHOUSE
         role = request.POST.get("role") or Location.ROLE_INTERNAL
         parent_id = request.POST.get("parent") or None
+        geographic_location = BusinessLocation.objects.filter(
+            pk=request.POST.get("geographic_location")
+        ).first()
         site = Site.objects.filter(pk=request.POST.get("site")).first()
         parent = Location.objects.filter(pk=parent_id).first() if parent_id else None
         if parent:
             site = parent.site
+            geographic_location = parent.geographic_location
+        elif site and role != Location.ROLE_FRONT:
+            geographic_location = site.location
         if not name:
             messages.error(request, "Name is required.")
-        elif not site:
+        elif role == Location.ROLE_FRONT and not geographic_location:
+            messages.error(request, "Select a location for the front store.")
+        elif role != Location.ROLE_FRONT and not site and not (parent and parent.role == Location.ROLE_FRONT):
             messages.error(request, "Select a site.")
-        elif code and Location.objects.filter(code=code).exists():
-            messages.error(request, f"Location code '{code}' already exists.")
         else:
             try:
-                if not code:
-                    code = Location.next_code(site=site, kind=kind, parent=parent, role=role)
-                location = Location(name=name, code=code, kind=kind, role=role, site=site, parent=parent)
+                code = Location.next_code(site=site, geographic_location=geographic_location,
+                                          kind=kind, parent=parent, role=role)
+                location = Location(name=name, code=code, kind=kind, role=role,
+                                    site=site, geographic_location=geographic_location, parent=parent)
                 location.full_clean()
                 location.save()
                 messages.success(request, f"Location {code} added.")
@@ -1704,11 +1764,12 @@ def locations_list(request):
                 messages.error(request, f"Invalid location: {exc}")
         return redirect("locations_list")
 
-    locations = Location.objects.select_related("parent", "site").all()
+    locations = Location.objects.select_related("parent", "site", "geographic_location").all()
     q = request.GET.get("q", "").strip()
     if q:
         locations = locations.filter(Q(code__icontains=q) | Q(name__icontains=q)
-                                     | Q(site__name__icontains=q))
+                                     | Q(site__name__icontains=q)
+                                     | Q(geographic_location__name__icontains=q))
     return render(
         request,
         "inventory/locations.html",
@@ -1716,6 +1777,7 @@ def locations_list(request):
             "locations": locations,
             "kind_choices": Location.KIND_CHOICES,
             "sites": Site.objects.order_by("name"),
+            "geographic_locations": BusinessLocation.objects.order_by("name"),
             "role_choices": Location.ROLE_CHOICES,
         },
     )
@@ -1911,7 +1973,7 @@ def stock_movements(request):
 
 
 def _selected_stock_location(post, prefix):
-    """Resolve a warehouse -> optional store -> optional shelf path from a form."""
+    """Resolve a warehouse -> optional partition store -> optional shelf path."""
     warehouse_id = post.get(f"{prefix}_warehouse")
     store_id = post.get(f"{prefix}_store")
     shelf_id = post.get(f"{prefix}_shelf")
@@ -1922,22 +1984,26 @@ def _selected_stock_location(post, prefix):
     if warehouse is None:
         raise ValidationError(f"Select a valid {prefix} warehouse.")
     warehouse.full_clean()
+    if post.get(f"{prefix}_area") and str(warehouse.geographic_location_id) != post.get(f"{prefix}_area"):
+        raise ValidationError(f"Select a {prefix} warehouse in the chosen location.")
+    if post.get(f"{prefix}_site") and str(warehouse.site_id) != post.get(f"{prefix}_site"):
+        raise ValidationError(f"Select a {prefix} warehouse in the chosen site.")
     selected = warehouse
     if store_id:
         selected = Location.objects.filter(
             pk=store_id, kind=Location.KIND_STORE, parent=warehouse
         ).first()
         if selected is None:
-            raise ValidationError(f"Select a store in the {prefix} warehouse.")
+            raise ValidationError(f"Select a partition store in the {prefix} warehouse.")
         selected.full_clean()
     if shelf_id:
         if not store_id:
-            raise ValidationError(f"Select a {prefix} store before its shelf.")
+            raise ValidationError(f"Select a {prefix} partition store before its shelf.")
         selected = Location.objects.filter(
             pk=shelf_id, kind=Location.KIND_SHELF, parent=selected
         ).first()
         if selected is None:
-            raise ValidationError(f"Select a shelf in the {prefix} store.")
+            raise ValidationError(f"Select a shelf in the {prefix} partition store.")
     selected.full_clean()
     return selected
 
@@ -1972,7 +2038,7 @@ def stock_request_create(request):
         .select_related("parent")
         .order_by("kind", "name")
     )
-    front_stores = Location.front_stores().select_related("site").order_by("site__name")
+    front_stores = Location.front_stores().select_related("geographic_location").order_by("geographic_location__name")
     if request.method == "POST":
         try:
             item = get_object_or_404(InventoryItem, pk=request.POST.get("item"))
@@ -1981,23 +2047,20 @@ def stock_request_create(request):
             if qty <= 0:
                 raise ValidationError("Quantity must be > 0")
             source = _selected_stock_location(request.POST, "source")
-            if request.POST.get("destination_mode") == "front":
-                destination = get_object_or_404(
-                    Location.front_stores(), pk=request.POST.get("destination_front")
-                )
-                if destination.site_id != source.site_id:
-                    raise ValidationError("A front store request must use a warehouse at the same site.")
-            else:
-                destination = _selected_stock_location(request.POST, "destination")
-            if source.pk == destination.pk:
-                raise ValidationError("Source and destination must differ.")
+            if request.POST.get("destination_mode", "front") != "front":
+                raise ValidationError("Stock requests can only replenish a front store. Use Warehouse Transfer for storage moves.")
+            destination = Location.front_stores().filter(
+                pk=request.POST.get("destination_front") or None
+            ).first()
+            if destination is None:
+                raise ValidationError("Select a front store at the source location.")
             available = get_stock_quantity(item, source)
             if available < qty:
                 raise ValidationError(
                     f"Only {available} {item.unit} of {item.sku} "
-                    f"is stored directly at {source.path}. Select the exact shelf or store holding it."
+                    f"is stored directly at {source.path}. Select the exact shelf or partition store holding it."
                 )
-            StockRequest.objects.create(
+            stock_request = StockRequest(
                 item=item,
                 quantity=qty,
                 source=source,
@@ -2005,6 +2068,8 @@ def stock_request_create(request):
                 note=note,
                 requested_by=request.user if request.user.is_authenticated else None,
             )
+            stock_request.full_clean()
+            stock_request.save()
             messages.success(request, f"Stock request raised for {qty} x {item.sku}.")
             return redirect("stock_request_list")
         except ValidationError as e:
@@ -2013,7 +2078,9 @@ def stock_request_create(request):
             messages.error(request, "Invalid form data.")
     return render(
         request, "inventory/requests/create.html",
-        {"items": items, "locations": locations, "front_stores": front_stores},
+        {"items": items, "locations": locations, "front_stores": front_stores,
+         "sites": Site.objects.select_related("location").order_by("name"),
+         "geographic_locations": BusinessLocation.objects.order_by("name")},
     )
 
 

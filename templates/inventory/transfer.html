@@ -24,16 +24,16 @@
   <div class="form-row">
     <div><label class="form-label" for="transfer-source">{% trans "From (exact stock location)" %}</label>
       <select name="source" id="transfer-source" required><option value="">{% trans "Source location" %}</option>
-        {% for loc in locations %}<option value="{{ loc.pk }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.source == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
+        {% for loc in locations %}<option value="{{ loc.pk }}" data-area="{{ loc.geographic_location_id }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.source == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
       </select>
     </div>
     <div><label class="form-label" for="transfer-destination">{% trans "To (destination)" %}</label>
       <select name="destination" id="transfer-destination" required><option value="">{% trans "Destination location" %}</option>
-        {% for loc in locations %}<option value="{{ loc.pk }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.destination == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
+        {% for loc in locations %}<option value="{{ loc.pk }}" data-area="{{ loc.geographic_location_id }}" data-site="{{ loc.site_id }}" data-kind="{{ loc.kind }}" data-role="{{ loc.role }}" data-front="{% if loc.kind == 'Store' and loc.role == 'Front' or loc.kind == 'Shelf' and loc.parent.role == 'Front' %}true{% endif %}" data-warehouse="{{ loc.warehouse.pk }}" {% if request.POST.destination == loc.pk|stringformat:'s' %}selected{% endif %}>{{ loc.path }}</option>{% endfor %}
       </select>
     </div>
   </div>
-  <div><label class="form-label" for="transfer-scope">{% trans "Movement type" %}</label>
+  <div><label class="form-label" for="transfer-scope" title="Within warehouse, between warehouses at one site, between sites in one location, or between locations">{% trans "Movement type" %}</label>
     <select id="transfer-scope" name="scope" required>
       <option value="">{% trans "Select locations first" %}</option>
       <option value="Within warehouse">{% trans "Within warehouse" %}</option>
@@ -41,6 +41,7 @@
       <option value="Warehouse to front store">{% trans "Warehouse to front store" %}</option>
       <option value="Front store to warehouse">{% trans "Front store to warehouse" %}</option>
       <option value="Between sites">{% trans "Between sites" %}</option>
+      <option value="Between locations">{% trans "Between locations" %}</option>
     </select>
   </div>
   <p id="transfer-balance" class="muted" aria-live="polite" style="margin:8px 0"></p>
@@ -78,9 +79,10 @@
     const from = source.selectedOptions[0]?.dataset || {};
     const to = destination.selectedOptions[0]?.dataset || {};
     if (!source.value || !destination.value) { scope.value = ''; return; }
-    if (from.site !== to.site) scope.value = 'Between sites';
+    if (from.area !== to.area) scope.value = 'Between locations';
     else if (to.front === 'true' && from.warehouse) scope.value = 'Warehouse to front store';
     else if (from.front === 'true' && to.warehouse) scope.value = 'Front store to warehouse';
+    else if (from.site !== to.site) scope.value = 'Between sites';
     else if (from.warehouse && to.warehouse && from.warehouse !== to.warehouse) scope.value = 'Between warehouses';
     else scope.value = 'Within warehouse';
   }

@@ -2,7 +2,10 @@ from django.contrib.auth.models import Group
 
 from .models import UserProfile
 
-FULL_ACCESS_ROLES = {UserProfile.ROLE_ADMIN, UserProfile.ROLE_GENERAL_MANAGER}
+FULL_ACCESS_ROLES = {
+    UserProfile.ROLE_OWNER, UserProfile.ROLE_ADMIN,
+    UserProfile.ROLE_GENERAL_MANAGER,
+}
 LEGACY_ROLE_INHERITANCE = {
     UserProfile.ROLE_WAREHOUSE_MANAGER: {UserProfile.ROLE_WAREHOUSE},
     UserProfile.ROLE_SALES_ATTENDANT: {UserProfile.ROLE_SALES},
@@ -24,12 +27,10 @@ def role_value_set():
 def get_user_primary_role(user):
     if not getattr(user, "is_authenticated", False):
         return None
-    if user.is_superuser:
-        return UserProfile.ROLE_OWNER
     try:
         return user.profile.role
     except (AttributeError, UserProfile.DoesNotExist):
-        return None
+        return UserProfile.ROLE_OWNER if user.is_superuser else None
 
 
 def ensure_role_permission_groups():
@@ -85,10 +86,12 @@ def user_effective_roles(user):
     if not getattr(user, "is_authenticated", False):
         return set()
     if user.is_superuser:
-        return {UserProfile.ROLE_OWNER}
+        return role_value_set()
 
     primary_role = get_user_primary_role(user)
     selected_permissions = get_selected_role_permissions(user)
     if selected_permissions:
-        return normalize_role_permissions(selected_permissions, primary_role)
+        return _expand_full_access_roles(
+            normalize_role_permissions(selected_permissions, primary_role)
+        )
     return _legacy_effective_roles(primary_role)

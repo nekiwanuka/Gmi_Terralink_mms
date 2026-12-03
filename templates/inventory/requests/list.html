@@ -6,7 +6,7 @@
   <h2>{% trans "Stock Requests" %}</h2>
   <a href="{% url 'stock_request_create' %}" class="btn btn-primary">+ {% trans "New Request" %}</a>
 </div>
-<p class="muted" style="margin-bottom:14px">{% trans "Requests transfer stock from an exact warehouse, store, or shelf location after approval." %}</p>
+<p class="muted" style="margin-bottom:14px">{% trans "Requests replenish a front store from an exact warehouse, partition store, or shelf in the same location after approval." %}</p>
 <div class="panel">
 <table>
   <thead>
@@ -42,7 +42,7 @@
         {% elif r.status == "Approved" %}
           <form method="post" action="{% url 'stock_request_fulfill' r.pk %}" style="display:inline">
             {% csrf_token %}
-            <button class="btn btn-primary btn-sm">{% trans "Fulfill (Transfer)" %}</button>
+            <button class="btn btn-primary btn-sm">{% trans "Fulfill Request" %}</button>
           </form>
           <form method="post" action="{% url 'stock_request_cancel' r.pk %}" style="display:inline">
             {% csrf_token %}
