@@ -15,15 +15,20 @@ from .models import (
     Category,
     Client,
     InventoryItem,
+    Invoice,
     Location,
+    Payment,
     PurchaseOrder,
     PurchaseOrderLine,
+    SalesOrder,
     Site,
     StockMovement,
     StockRequest,
+    Quotation,
     Supplier,
     UserProfile,
     classify_transfer,
+    create_payment_and_receipt,
     create_sales_order_with_invoice,
     deliver_sales_order,
     fulfill_stock_request,
@@ -98,6 +103,75 @@ class ThemeColorSettingsTests(TestCase):
         self.assertContains(login_page, "citiscape.example")
         self.assertNotContains(login_page, "GMI Terralink")
         self.assertNotContains(login_page, "gmiterralinkinfo@gmail.com")
+
+
+class PaymentTransactionIdTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_superuser(
+            username="payment-owner", password="test-password"
+        )
+        self.client.force_login(user)
+        client = Client.objects.create(name="Payment Buyer", phone="123")
+        self.order = SalesOrder.objects.create(code="SO-PAY-1", client=client)
+        self.invoice = Invoice.objects.create(
+            code="INV-PAY-1", sales_order=self.order, client=client,
+            total_amount=Decimal("100.00"), balance=Decimal("100.00"),
+        )
+
+    def test_electronic_payment_requires_and_displays_transaction_id(self):
+        response = self.client.post(f"/billing/pay/{self.invoice.pk}/", {
+            "amount": "30.00", "mode": Payment.MODE_MOBILE,
+        }, follow=True)
+        self.assertContains(response, "Enter the transaction ID")
+        self.assertFalse(Payment.objects.exists())
+
+        response = self.client.post(f"/billing/pay/{self.invoice.pk}/", {
+            "amount": "30.00", "mode": Payment.MODE_MOBILE,
+            "transaction_id": "  MM-12345  ",
+        })
+        self.assertRedirects(response, "/billing/")
+        payment = Payment.objects.get()
+        self.assertEqual(payment.transaction_id, "MM-12345")
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.balance, Decimal("70.00"))
+        detail = self.client.get(f"/sales/{self.order.pk}/")
+        self.assertContains(detail, "MM-12345")
+        receipt = self.client.get(f"/documents/receipt/{payment.receipt.pk}/")
+        self.assertContains(receipt, "Transaction ID")
+        self.assertContains(receipt, "MM-12345")
+
+    def test_cash_can_omit_transaction_id_and_paid_payment_is_locked(self):
+        receipt = create_payment_and_receipt(
+            invoice=self.invoice, amount=Decimal("100.00"), mode=Payment.MODE_CASH,
+        )
+        self.assertEqual(receipt.payment.transaction_id, "")
+        receipt.payment.transaction_id = "LATE-REF"
+        with self.assertRaises(ValidationError):
+            receipt.payment.save(update_fields=["transaction_id"])
+
+    def test_payment_forms_include_transaction_id(self):
+        self.assertContains(self.client.get("/sales/new/"), 'name="transaction_id"')
+        self.assertContains(self.client.get(f"/sales/{self.order.pk}/"), 'name="transaction_id"')
+        self.assertContains(self.client.get("/billing/"), 'name="transaction_id"')
+
+    def test_pos_deposit_passes_transaction_id_to_payment(self):
+        area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        site = Site.objects.create(name="Central", code="CEN", location=area)
+        front = Location.objects.create(
+            name="Front", code="KAM-F01", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=site, geographic_location=area,
+        )
+        item = InventoryItem.objects.create(
+            sku="PAY-ITEM", name="Payment test item", category="Test", unit="Piece",
+        )
+        order = create_sales_order_with_invoice(
+            client=self.invoice.client, estimated_delivery_date=None,
+            allow_override=True, front_store=front,
+            lines=[{"item": item, "quantity": 1, "unit_price": Decimal("20.00")}],
+            deposit=Decimal("15.00"), payment_method=Payment.MODE_BANK,
+            payment_transaction_id="BANK-987",
+        )
+        self.assertEqual(order.invoice.payments.get().transaction_id, "BANK-987")
 
 
 class StockHierarchyTests(TestCase):
@@ -366,7 +440,8 @@ class StockHierarchyTests(TestCase):
             "item": self.item.pk, "quantity": 5,
             "source_area": self.area.pk, "source_site": east_site.pk,
             "source_warehouse": east_wh.pk,
-            "destination_mode": "front", "destination_front": self.front.pk,
+            "destination_mode": "front", "destination_site": self.site.pk,
+            "destination_front": self.front.pk,
         })
         self.assertRedirects(same_location_request, "/inventory/requests/")
         self.assertEqual(StockRequest.objects.filter(source=east_wh, destination=self.front).count(), 1)
@@ -402,6 +477,103 @@ class StockHierarchyTests(TestCase):
         deliver_sales_order(order)
         self.assertEqual(get_stock_quantity(self.item, self.front), 7)
         self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 0)
+
+    def test_each_site_has_its_own_front_store_and_quote_stock(self):
+        east_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)
+        east_front = Location.objects.create(
+            name="East Front", code="KAM-EAS-F01", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=east_site,
+        )
+        self.assertEqual(east_front.geographic_location, self.area)
+        self.assertEqual(
+            Location.next_code(site=east_site, kind=Location.KIND_STORE,
+                               role=Location.ROLE_FRONT), "KAM-EAS-F02",
+        )
+        record_stock_movement(kind="Purchase", item=self.item, quantity=8,
+                              destination=self.front)
+        page = self.client.get("/quotations/new/")
+        self.assertContains(page, 'id="quote-site"')
+        self.assertEqual(page.context["site_stock"][str(self.site.pk)][str(self.item.pk)], 8)
+        self.assertNotIn(str(self.item.pk), page.context["site_stock"].get(str(east_site.pk), {}))
+        buyer = Client.objects.create(name="Quotation Buyer", phone="12345")
+        payload = {
+            "client": buyer.pk, "quote_date": timezone.localdate().isoformat(),
+            "line_0_item": self.item.pk, "line_0_qty": 5, "line_0_price": "10.00",
+        }
+        empty_site = self.client.post("/quotations/new/", {**payload, "site": east_site.pk})
+        self.assertEqual(empty_site.status_code, 200)
+        self.assertFalse(Quotation.objects.exists())
+        self.assertContains(empty_site, "Only 0")
+        too_many = self.client.post("/quotations/new/", {**payload, "site": self.site.pk,
+                                                           "line_0_qty": 9})
+        self.assertEqual(too_many.status_code, 200)
+        self.assertFalse(Quotation.objects.exists())
+        created = self.client.post("/quotations/new/", {**payload, "site": self.site.pk})
+        self.assertEqual(created.status_code, 302)
+        quote = Quotation.objects.get()
+        self.assertEqual((quote.site_id, quote.front_store_id), (self.site.pk, self.front.pk))
+        self.assertEqual(get_stock_quantity(self.item, self.front), 8)
+        self.assertContains(self.client.get(f"/documents/quotation/{quote.pk}/"), self.site.name)
+        wrong_store = self.client.post(f"/quotations/{quote.pk}/convert/",
+                                       {"front_store": east_front.pk})
+        self.assertEqual(wrong_store.status_code, 302)
+        quote.refresh_from_db()
+        self.assertIsNone(quote.converted_sales_order_id)
+        record_stock_movement(kind="Sale", item=self.item, quantity=4,
+                              source=self.front)
+        stale = self.client.post(f"/quotations/{quote.pk}/convert/",
+                                 {"front_store": self.front.pk})
+        self.assertEqual(stale.status_code, 302)
+        quote.refresh_from_db()
+        self.assertIsNone(quote.converted_sales_order_id)
+        record_stock_movement(kind="Purchase", item=self.item, quantity=1,
+                              destination=self.front)
+        converted = self.client.post(f"/quotations/{quote.pk}/convert/",
+                                     {"front_store": self.front.pk})
+        self.assertEqual(converted.status_code, 302)
+        quote.refresh_from_db()
+        self.assertEqual(quote.status, Quotation.STATUS_CONVERTED)
+        self.assertEqual(quote.converted_sales_order.front_store_id, self.front.pk)
+
+    def test_request_destination_site_must_match_front_store(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=5,
+                              destination=self.shelf)
+        other_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)
+        rejected = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 2,
+            "source_warehouse": self.warehouse.pk, "source_store": self.east.pk,
+            "source_shelf": self.shelf.pk, "destination_site": other_site.pk,
+            "destination_front": self.front.pk,
+        })
+        self.assertEqual(rejected.status_code, 200)
+        self.assertFalse(StockRequest.objects.exists())
+        accepted = self.client.post("/inventory/requests/new/", {
+            "item": self.item.pk, "quantity": 2,
+            "source_warehouse": self.warehouse.pk, "source_store": self.east.pk,
+            "source_shelf": self.shelf.pk, "destination_site": self.site.pk,
+            "destination_front": self.front.pk,
+        })
+        self.assertRedirects(accepted, "/inventory/requests/")
+
+    def test_quotation_excludes_stock_committed_to_processing_sales(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=8,
+                              destination=self.front)
+        buyer = Client.objects.create(name="Reserved Buyer", phone="98765")
+        create_sales_order_with_invoice(
+            client=buyer, estimated_delivery_date=None, allow_override=False,
+            lines=[{"item": self.item, "quantity": 5, "unit_price": Decimal("10.00")}],
+            front_store=self.front,
+        )
+        page = self.client.get("/quotations/new/")
+        self.assertEqual(page.context["site_stock"][str(self.site.pk)][str(self.item.pk)], 3)
+        rejected = self.client.post("/quotations/new/", {
+            "site": self.site.pk, "client": buyer.pk,
+            "quote_date": timezone.localdate().isoformat(),
+            "line_0_item": self.item.pk, "line_0_qty": 4,
+            "line_0_price": "10.00",
+        })
+        self.assertContains(rejected, "Only 3")
+        self.assertFalse(Quotation.objects.exists())
 
     def test_record_pages_accept_search(self):
         for path in (

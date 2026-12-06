@@ -10,19 +10,25 @@
 </div>
 
 <form method="get" style="margin-bottom:10px">
+  <input name="q" type="search" value="{{ request.GET.q }}" placeholder="{% trans 'Search quotations' %}" />
+  <select name="site" onchange="this.form.submit()">
+    <option value="">{% trans "All Sites" %}</option>
+    {% for site in sites %}<option value="{{ site.pk }}" {% if current_site == site.pk|stringformat:"s" %}selected{% endif %}>{{ site.name }}</option>{% endfor %}
+  </select>
   <select name="status" onchange="this.form.submit()">
     <option value="">{% trans "All Statuses" %}</option>
     {% for val, label in status_choices %}
       <option value="{{ val }}" {% if val == current_status %}selected{% endif %}>{% trans label %}</option>
     {% endfor %}
   </select>
+  <button class="btn btn-secondary btn-sm" type="submit">{% trans "Search" %}</button>
 </form>
 
 <div class="panel">
 <table>
   <thead>
     <tr>
-      <th>{% trans "Code" %}</th><th>{% trans "Client" %}</th><th>{% trans "Date" %}</th><th>{% trans "Valid Until" %}</th>
+      <th>{% trans "Code" %}</th><th>{% trans "Client" %}</th><th>{% trans "Site" %}</th><th>{% trans "Date" %}</th><th>{% trans "Valid Until" %}</th>
       <th>{% trans "Status" %}</th><th>{% trans "Total" %} ({{ currency_code }})</th><th>{% trans "Converted To" %}</th><th></th>
     </tr>
   </thead>
@@ -31,6 +37,7 @@
     <tr>
       <td><a href="/quotations/{{ q.pk }}/">{{ q.code }}</a></td>
       <td>{{ q.client.name }}</td>
+      <td>{% if q.site %}{{ q.site.name }}{% else %}—{% endif %}</td>
       <td>{{ q.quote_date|date:"Y-m-d" }}</td>
       <td>{{ q.valid_until|default:"—" }}</td>
       <td>
@@ -52,7 +59,7 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="8" style="text-align:center;padding:20px">{% trans "No quotations yet." %}</td></tr>
+    <tr><td colspan="9" style="text-align:center;padding:20px">{% trans "No quotations yet." %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

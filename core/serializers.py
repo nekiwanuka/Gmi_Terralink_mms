@@ -136,6 +136,15 @@ class SalesOrderSerializer(serializers.ModelSerializer):
 
 
 class PaymentSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        mode = attrs.get("mode", getattr(self.instance, "mode", None))
+        transaction_id = attrs.get("transaction_id", getattr(self.instance, "transaction_id", ""))
+        if mode in (Payment.MODE_MOBILE, Payment.MODE_BANK) and not transaction_id.strip():
+            raise serializers.ValidationError({"transaction_id": "Enter the transaction ID for this payment method."})
+        if "transaction_id" in attrs:
+            attrs["transaction_id"] = transaction_id.strip()
+        return attrs
+
     class Meta:
         model = Payment
         fields = "__all__"
@@ -193,6 +202,14 @@ class PaymentCreateWithReceiptSerializer(serializers.Serializer):
     invoice_id = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=14, decimal_places=2)
     mode = serializers.ChoiceField(choices=Payment.MODE_CHOICES)
+    transaction_id = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        transaction_id = attrs.get("transaction_id", "").strip()
+        if attrs["mode"] in (Payment.MODE_MOBILE, Payment.MODE_BANK) and not transaction_id:
+            raise serializers.ValidationError({"transaction_id": "Enter the transaction ID for this payment method."})
+        attrs["transaction_id"] = transaction_id
+        return attrs
 
     def save(self, **kwargs):
         invoice = self.context["invoice_model"].objects.get(
@@ -202,4 +219,5 @@ class PaymentCreateWithReceiptSerializer(serializers.Serializer):
             invoice=invoice,
             amount=self.validated_data["amount"],
             mode=self.validated_data["mode"],
+            transaction_id=self.validated_data.get("transaction_id", ""),
         )

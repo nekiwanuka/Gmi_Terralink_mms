@@ -70,9 +70,11 @@ class Command(BaseCommand):
         east_shelf = place("Power Tools Shelf", "KAM-EAS-W01-S01-H01", "Shelf",
                            parent=east_store)
         kampala_front = place("Kampala Front Store", "KAM-F01", "Store",
-                              area=kampala, role="Front", is_default_store=True)
+                              site=central, area=kampala, role="Front", is_default_store=True)
+        place("East Yard Front Store", "KAM-EAS-F01", "Store",
+              site=east, area=kampala, role="Front")
         mbale_front = place("Mbale Front Store", "MBA-F01", "Store",
-                            area=mbale, role="Front")
+                            site=mbale_site, area=mbale, role="Front")
 
         electrical = Category.objects.create(name="Electrical")
         tools = Category.objects.create(name="Tools")

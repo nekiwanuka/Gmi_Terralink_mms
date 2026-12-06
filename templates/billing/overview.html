@@ -39,6 +39,7 @@
           <select name="mode" style="width:auto">
             {% for val, label in payment_modes %}<option value="{{ val }}">{% trans label %}</option>{% endfor %}
           </select>
+          <input name="transaction_id" maxlength="100" placeholder="{% trans 'Transaction ID (Mobile Money / Bank)' %}" aria-label="{% trans 'Transaction ID' %}" style="width:245px" />
           <button type="submit" class="btn btn-primary btn-sm">{% trans "Pay" %}</button>
         </form>
         {% endif %}

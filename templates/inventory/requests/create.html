@@ -7,6 +7,20 @@
 <div class="panel" style="max-width:760px">
 <form method="post">
   {% csrf_token %}
+  <h3>{% trans "To (site front store)" %}</h3>
+  <div class="form-row">
+    <div><label class="form-label" for="destination-site">{% trans "Destination site" %}</label>
+      <select name="destination_site" id="destination-site" required>
+        <option value="">{% trans "Select site" %}</option>
+        {% for front in front_stores %}<option value="{{ front.site_id }}" data-area="{{ front.geographic_location_id }}" {% if request.POST.destination_site == front.site_id|stringformat:'s' %}selected{% endif %}>{{ front.site.location.name }} / {{ front.site.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div><label class="form-label" for="destination-front">{% trans "Front store" %}</label>
+      <select name="destination_front" id="destination-front" required><option value="">{% trans "Select front store" %}</option>
+        {% for front in front_stores %}<option value="{{ front.pk }}" data-site="{{ front.site_id }}" {% if request.POST.destination_front == front.pk|stringformat:'s' %}selected{% endif %}>{{ front.code }} — {{ front.name }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
   <div class="form-row">
     <div><label class="form-label" for="request-item">{% trans "Item" %}</label>
       <select id="request-item" name="item" required>
@@ -26,12 +40,7 @@
     <div><label class="form-label" for="source-store" title="Internal section of the selected warehouse">{% trans "Partition store (optional)" %}</label><select id="source-store" name="source_store" data-level="store"></select></div>
     <div><label class="form-label" for="source-shelf">{% trans "Shelf (if applicable)" %}</label><select id="source-shelf" name="source_shelf" data-level="shelf"></select></div>
   </div>
-  <h3>{% trans "To (front store)" %}</h3>
-  <div><label class="form-label" for="destination-front" title="One front store serves all sites in this location">{% trans "Front store at source location" %}</label>
-    <select name="destination_front" id="destination-front" required><option value="">{% trans "Select front store" %}</option>
-      {% for front in front_stores %}<option value="{{ front.pk }}" data-area="{{ front.geographic_location_id }}" {% if request.POST.destination_front == front.pk|stringformat:'s' %}selected{% endif %}>{{ front.path }} - {{ front.name }}</option>{% endfor %}
-    </select>
-  </div>
+  <p id="request-available" class="muted" aria-live="polite"></p>
   <div class="form-row"><div><label class="form-label" for="request-note">{% trans "Note (optional)" %}</label><textarea id="request-note" name="note" rows="3">{{ request.POST.note }}</textarea></div></div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">{% trans "Raise Request" %}</button>
@@ -44,8 +53,10 @@
 </select>
 <select id="site-options" hidden aria-hidden="true">{% for site in sites %}<option value="{{ site.pk }}" data-area="{{ site.location_id }}">{{ site.code }} — {{ site.name }}</option>{% endfor %}</select>
 <select id="area-options" hidden aria-hidden="true">{% for area in geographic_locations %}<option value="{{ area.pk }}">{{ area }}</option>{% endfor %}</select>
+{{ stock_balances|json_script:"request-stock-balances" }}
 <script>
 (() => {
+  const stockBalances = JSON.parse(document.getElementById('request-stock-balances').textContent);
   const locations = [...document.querySelectorAll('#location-options option')].map(option => ({
     id: option.value, kind: option.dataset.kind, role: option.dataset.role, area: option.dataset.area, site: option.dataset.site, parent: option.dataset.parent, label: option.textContent
   }));
@@ -94,14 +105,32 @@
     store.addEventListener('change', () => updateShelves());
   });
   const sourceWarehouse = document.getElementById('source-warehouse');
+  const destinationSite = document.getElementById('destination-site');
   const front = document.getElementById('destination-front');
   function updateFrontStores() {
-    const area = locations.find(loc => loc.id === sourceWarehouse.value)?.area;
-    [...front.options].forEach(option => { if (option.value) option.hidden = option.dataset.area !== area; });
+    [...front.options].forEach(option => { if (option.value) option.hidden = option.dataset.site !== destinationSite.value; });
     if (front.selectedOptions[0]?.hidden) front.value = '';
+    const sourceArea = document.querySelector('[name="source_area"]');
+    const chosenArea = destinationSite.selectedOptions[0]?.dataset.area || '';
+    if (sourceArea.value !== chosenArea) {
+      sourceArea.value = chosenArea;
+      sourceArea.dispatchEvent(new Event('change'));
+    }
   }
-  sourceWarehouse.addEventListener('change', updateFrontStores);
+  function updateAvailable() {
+    const item = document.getElementById('request-item').value;
+    const location = document.getElementById('source-shelf').value
+      || document.getElementById('source-store').value || sourceWarehouse.value;
+    document.getElementById('request-available').textContent = item && location
+      ? `Available at selected stock place: ${stockBalances[`${item}:${location}`] || 0}` : '';
+  }
+  destinationSite.addEventListener('change', updateFrontStores);
+  ['request-item', 'source-warehouse', 'source-store', 'source-shelf'].forEach(id =>
+    document.getElementById(id).addEventListener('change', updateAvailable));
+  ['source_area', 'source_site'].forEach(name =>
+    document.querySelector(`[name="${name}"]`).addEventListener('change', updateAvailable));
   updateFrontStores();
+  updateAvailable();
 })();
 </script>
 {% endblock %}

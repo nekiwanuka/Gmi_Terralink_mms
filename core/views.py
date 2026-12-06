@@ -70,6 +70,7 @@ from .models import (
     deliver_sales_order,
     fulfill_stock_request,
     generate_code,
+    get_available_front_store_quantity,
     get_main_store,
     get_main_warehouse,
     get_stock_quantity,
@@ -1057,6 +1058,7 @@ def sales_create(request):
                 discount_amount=Decimal(request.POST.get("discount", "0") or "0"),
                 tax_amount=Decimal(request.POST.get("tax", "0") or "0"),
                 payment_method=request.POST.get("payment_method", Payment.MODE_CASH),
+                payment_transaction_id=request.POST.get("transaction_id", ""),
                 salesperson=request.user if request.user.is_authenticated else None,
                 front_store=store,
             )
@@ -1065,7 +1067,7 @@ def sales_create(request):
             )
             return redirect("sales_detail", pk=order.pk)
         except ValidationError as e:
-            msg = e.message if hasattr(e, "message") else str(e)
+            msg = e.messages[0]
             messages.error(request, msg)
     return render(request, "sales/create.html", context)
 
@@ -1119,13 +1121,14 @@ def sales_pay_invoice(request, pk):
         mode = request.POST.get("mode", Payment.MODE_CASH)
         try:
             receipt = create_payment_and_receipt(
-                invoice=invoice, amount=Decimal(amount_str), mode=mode
+                invoice=invoice, amount=Decimal(amount_str), mode=mode,
+                transaction_id=request.POST.get("transaction_id", ""),
             )
             messages.success(
                 request, f"Payment recorded. Receipt {receipt.code} generated."
             )
         except (ValidationError, Exception) as e:
-            msg = e.message if hasattr(e, "message") else str(e)
+            msg = e.messages[0] if isinstance(e, ValidationError) else str(e)
             messages.error(request, msg)
     return redirect("sales_detail", pk=invoice.sales_order.pk)
 
@@ -1164,11 +1167,12 @@ def billing_pay_invoice(request, pk):
         mode = request.POST.get("mode", Payment.MODE_CASH)
         try:
             receipt = create_payment_and_receipt(
-                invoice=invoice, amount=Decimal(amount_str), mode=mode
+                invoice=invoice, amount=Decimal(amount_str), mode=mode,
+                transaction_id=request.POST.get("transaction_id", ""),
             )
             messages.success(request, f"Payment saved. Receipt: {receipt.code}")
         except (ValidationError, Exception) as e:
-            msg = e.message if hasattr(e, "message") else str(e)
+            msg = e.messages[0] if isinstance(e, ValidationError) else str(e)
             messages.error(request, msg)
     return redirect("billing_overview")
 
@@ -1380,16 +1384,20 @@ def receipt_document(request, receipt_id):
 def quotation_list(request):
     status_filter = request.GET.get("status", "")
     quotes = (
-        Quotation.objects.select_related("client", "converted_sales_order")
+        Quotation.objects.select_related("client", "converted_sales_order", "site__location", "front_store")
         .prefetch_related("lines")
         .order_by("-id")
     )
     if status_filter:
         quotes = quotes.filter(status=status_filter)
+    site_id = request.GET.get("site", "")
+    if site_id.isdigit():
+        quotes = quotes.filter(site_id=site_id)
     q = request.GET.get("q", "").strip()
     if q:
         quotes = quotes.filter(Q(code__icontains=q) | Q(client__name__icontains=q)
-                               | Q(lines__item__sku__icontains=q)).distinct()
+                               | Q(lines__item__sku__icontains=q)
+                               | Q(site__name__icontains=q)).distinct()
     return render(
         request,
         "quotations/list.html",
@@ -1397,6 +1405,8 @@ def quotation_list(request):
             "quotes": quotes,
             "status_choices": Quotation.STATUS_CHOICES,
             "current_status": status_filter,
+            "sites": Site.objects.order_by("name"),
+            "current_site": site_id,
         },
     )
 
@@ -1405,6 +1415,12 @@ def quotation_list(request):
 def quotation_create(request):
     clients = Client.objects.all().order_by("name")
     items = InventoryItem.objects.all().order_by("name")
+    front_stores = Location.front_stores().select_related("site", "site__location").order_by("site__name")
+    site_stock = {}
+    for balance in StockLocation.objects.filter(location__in=front_stores, quantity__gt=0):
+        available = get_available_front_store_quantity(balance.item_id, balance.location)
+        if available:
+            site_stock.setdefault(str(balance.location.site_id), {})[str(balance.item_id)] = available
     form = QuotationForm(request.POST or None)
     if request.method == "POST":
         raw_lines = _parse_lines(request.POST)
@@ -1413,23 +1429,46 @@ def quotation_create(request):
         elif not raw_lines:
             messages.error(request, "Add at least one quotation line.")
         else:
-            with transaction.atomic():
-                quote = form.save(commit=False)
-                quote.code = generate_code("QT")
-                quote.save()
-                for ln in raw_lines:
-                    QuotationLine.objects.create(
-                        quotation=quote,
-                        item_id=ln["item_id"],
-                        quantity=ln["quantity"],
-                        unit_price=ln["unit_price"],
-                    )
-            messages.success(request, f"Quotation {quote.code} created.")
-            return redirect("quotation_detail", pk=quote.pk)
+            try:
+                with transaction.atomic():
+                    quote = form.save(commit=False)
+                    front_store = front_stores.filter(site=quote.site).first()
+                    if front_store is None:
+                        raise ValidationError("Create a front store at the selected site before quoting.")
+                    quote.front_store = front_store
+                    requested = {}
+                    for line in raw_lines:
+                        if line["quantity"] <= 0:
+                            raise ValidationError("Quotation quantities must be greater than zero.")
+                        requested[line["item_id"]] = requested.get(line["item_id"], 0) + line["quantity"]
+                    for item_id, quantity in requested.items():
+                        available = get_available_front_store_quantity(item_id, front_store)
+                        if quantity > available:
+                            item = get_object_or_404(InventoryItem, pk=item_id)
+                            raise ValidationError(
+                                f"Only {available} {item.unit} of {item.sku} are available "
+                                f"at {front_store.code}. Request stock first."
+                            )
+                    quote.code = generate_code("QT")
+                    quote.full_clean()
+                    quote.save()
+                    for ln in raw_lines:
+                        QuotationLine.objects.create(
+                            quotation=quote,
+                            item_id=ln["item_id"],
+                            quantity=ln["quantity"],
+                            unit_price=ln["unit_price"],
+                        )
+                messages.success(request, f"Quotation {quote.code} created.")
+                return redirect("quotation_detail", pk=quote.pk)
+            except ValidationError as exc:
+                messages.error(request, str(exc))
     return render(
         request,
         "quotations/create.html",
-        {"form": form, "clients": clients, "items": items},
+        {"form": form, "clients": clients, "items": items,
+         "front_stores": front_stores, "site_stock": site_stock,
+         "today": timezone.localdate().isoformat()},
     )
 
 
@@ -1437,7 +1476,7 @@ def quotation_create(request):
 def quotation_detail(request, pk):
     quote = get_object_or_404(
         Quotation.objects.select_related(
-            "client", "converted_sales_order"
+            "client", "converted_sales_order", "site__location", "front_store"
         ).prefetch_related("lines__item"),
         pk=pk,
     )
@@ -1457,7 +1496,7 @@ def quotation_detail(request, pk):
             "status_choices": Quotation.STATUS_CHOICES,
             "converted_invoice": converted_invoice,
             "converted_receipts": converted_receipts,
-            "front_stores": Location.front_stores().select_related("geographic_location").order_by("geographic_location__name"),
+            "front_stores": Location.front_stores().select_related("site", "geographic_location").order_by("site__name"),
         },
     )
 
@@ -1490,8 +1529,13 @@ def quotation_convert(request, pk):
             deposit = Decimal("0")
         try:
             store_id = request.POST.get("front_store")
-            front_store = (get_object_or_404(Location.front_stores(), pk=store_id)
-                           if store_id else get_main_store())
+            if quote.site_id:
+                front_store = quote.front_store
+                if not front_store or str(front_store.pk) != store_id:
+                    raise ValidationError("Use the quotation site's front store.")
+            else:
+                front_store = (get_object_or_404(Location.front_stores(), pk=store_id)
+                               if store_id else get_main_store())
             order = convert_quotation_to_sales_order(
                 quote,
                 allow_override=allow_override,
@@ -1514,7 +1558,7 @@ def quotation_convert(request, pk):
 @role_required("Owner", "Sales", "Finance")
 def quotation_document(request, pk):
     quote = get_object_or_404(
-        Quotation.objects.select_related("client").prefetch_related("lines__item"),
+        Quotation.objects.select_related("client", "site__location", "front_store").prefetch_related("lines__item"),
         pk=pk,
     )
     return render(
@@ -1770,13 +1814,11 @@ def locations_list(request):
         if parent:
             site = parent.site
             geographic_location = parent.geographic_location
-        elif site and role != Location.ROLE_FRONT:
+        elif site:
             geographic_location = site.location
         if not name:
             messages.error(request, "Name is required.")
-        elif role == Location.ROLE_FRONT and not geographic_location:
-            messages.error(request, "Select a location for the front store.")
-        elif role != Location.ROLE_FRONT and not site and not (parent and parent.role == Location.ROLE_FRONT):
+        elif not site and not (parent and parent.role == Location.ROLE_FRONT):
             messages.error(request, "Select a site.")
         else:
             try:
@@ -2065,7 +2107,7 @@ def stock_request_create(request):
         .select_related("parent")
         .order_by("kind", "name")
     )
-    front_stores = Location.front_stores().select_related("geographic_location").order_by("geographic_location__name")
+    front_stores = Location.front_stores().select_related("site", "site__location").order_by("site__name")
     if request.method == "POST":
         try:
             item = get_object_or_404(InventoryItem, pk=request.POST.get("item"))
@@ -2081,6 +2123,8 @@ def stock_request_create(request):
             ).first()
             if destination is None:
                 raise ValidationError("Select a front store at the source location.")
+            if request.POST.get("destination_site") and str(destination.site_id) != request.POST["destination_site"]:
+                raise ValidationError("Select the front store for the chosen destination site.")
             available = get_stock_quantity(item, source)
             if available < qty:
                 raise ValidationError(
@@ -2106,6 +2150,8 @@ def stock_request_create(request):
     return render(
         request, "inventory/requests/create.html",
         {"items": items, "locations": locations, "front_stores": front_stores,
+         "stock_balances": {f"{balance.item_id}:{balance.location_id}": balance.quantity
+                            for balance in StockLocation.objects.filter(quantity__gt=0)},
          "sites": Site.objects.select_related("location").order_by("name"),
          "geographic_locations": BusinessLocation.objects.order_by("name")},
     )

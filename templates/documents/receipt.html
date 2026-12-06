@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <title>{% trans "Receipt" %} {{ receipt.code }} — {{ profile.business_name }}</title>
-  <link rel="stylesheet" href="/static/css/site.css?v=stock-1" />
+  <link rel="stylesheet" href="/static/css/site.css?v=site-4" />
   {% include "theme_variables.html" %}
 </head>
 <body class="document">
@@ -48,6 +48,7 @@
         <h4>{% trans "Payment Details" %}</h4>
         <p><strong>{% trans "Invoice" %}:</strong> {{ invoice.code }}</p>
         <p><strong>{% trans "Mode" %}:</strong> {% trans receipt.payment.mode %}</p>
+        {% if receipt.payment.transaction_id %}<p><strong>{% trans "Transaction ID" %}:</strong> {{ receipt.payment.transaction_id }}</p>{% endif %}
         <p><strong>{% trans "Sales Order" %}:</strong> {{ invoice.sales_order.code }}</p>
       </div>
     </div>

@@ -74,6 +74,7 @@
       <select name="mode" style="width:auto">
         {% for val, label in payment_modes %}<option value="{{ val }}">{% trans label %}</option>{% endfor %}
       </select>
+      <input name="transaction_id" maxlength="100" placeholder="{% trans 'Transaction ID (Mobile Money / Bank)' %}" aria-label="{% trans 'Transaction ID' %}" style="width:245px" />
       <button type="submit" class="btn btn-primary btn-sm">{% trans "Pay" %}</button>
     </form>
     {% endif %}
@@ -82,13 +83,14 @@
   <div class="panel">
     <h3>{% trans "Payment History" %}</h3>
     <table>
-      <thead><tr><th>{% trans "Date" %}</th><th>{% trans "Amount" %}</th><th>{% trans "Mode" %}</th><th>{% trans "Receipt" %}</th></tr></thead>
+      <thead><tr><th>{% trans "Date" %}</th><th>{% trans "Amount" %}</th><th>{% trans "Mode" %}</th><th>{% trans "Transaction ID" %}</th><th>{% trans "Receipt" %}</th></tr></thead>
       <tbody>
         {% for pmt in payments %}
         <tr>
           <td>{{ pmt.created_at|date:"d/m/Y" }}</td>
           <td>{{ currency_code }} {{ pmt.amount|floatformat:0 }}</td>
           <td>{% trans pmt.mode %}</td>
+          <td>{{ pmt.transaction_id|default:"—" }}</td>
           <td>
             {% if pmt.receipt %}
             <a href="/documents/receipt/{{ pmt.receipt.pk }}/" class="btn btn-secondary btn-sm" target="_blank">{{ pmt.receipt.code }}</a>
@@ -96,7 +98,7 @@
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="4">{% trans "No payments yet." %}</td></tr>
+        <tr><td colspan="5">{% trans "No payments yet." %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -140,7 +142,7 @@
         <div class="doc-list-info">
           <span class="badge badge-green">{% trans "Receipt" %}</span>
           <strong>{{ r.code }}</strong>
-          <span class="muted">{{ r.created_at|date:"d M Y" }} · {{ currency_code }} {{ r.payment.amount|floatformat:0 }} · {{ r.payment.mode }}</span>
+          <span class="muted">{{ r.created_at|date:"d M Y" }} · {{ currency_code }} {{ r.payment.amount|floatformat:0 }} · {{ r.payment.mode }}{% if r.payment.transaction_id %} · {{ r.payment.transaction_id }}{% endif %}</span>
         </div>
         <div class="doc-list-actions">
           <a href="/documents/receipt/{{ r.pk }}/" class="btn btn-secondary btn-sm" target="_blank">{% trans "Preview" %}</a>

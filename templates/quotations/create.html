@@ -6,7 +6,16 @@
 <div class="panel form-panel">
 <form method="post">
   {% csrf_token %}
+  {% if form.errors %}<p class="alert alert-danger">{{ form.errors }}</p>{% endif %}
   <div class="form-row">
+    <div>
+      <label class="form-label" for="quote-site">{% trans "Selling site" %}</label>
+      <select id="quote-site" name="site" class="form-input" required>
+        <option value="">{% trans "Select site" %}</option>
+        {% for front in front_stores %}<option value="{{ front.site_id }}" {% if form.site.value|stringformat:"s" == front.site_id|stringformat:"s" %}selected{% endif %}>{{ front.site.location.name }} / {{ front.site.name }} — {{ front.name }}</option>{% endfor %}
+      </select>
+      <small class="muted">{% trans "Only stock directly at this site's front store can be quoted." %}</small>
+    </div>
     <div>
       <label class="form-label">{% trans "Client" %}</label>
       <select name="client" class="form-input">
@@ -18,7 +27,7 @@
     </div>
     <div>
       <label class="form-label">{% trans "Quote Date" %}</label>
-      <input type="date" name="quote_date" class="form-input" value="{{ form.quote_date.value|default:'' }}" />
+      <input type="date" name="quote_date" class="form-input" value="{{ form.quote_date.value|default:today }}" required />
     </div>
     <div>
       <label class="form-label">{% trans "Valid Until" %}</label>
@@ -65,10 +74,13 @@
 </div>
 {% endblock %}
 {% block extra_js %}
+{{ site_stock|json_script:"quote-site-stock" }}
 <script>
+const siteStock = JSON.parse(document.getElementById('quote-site-stock').textContent);
+const siteSelect = document.getElementById('quote-site');
 const itemData = {
   {% for item in items %}
-  {{ item.pk }}: { stock: {{ item.available_stock }}, price: "{{ item.unit_cost }}" },
+  {{ item.pk }}: { price: "{{ item.unit_cost }}" },
   {% endfor %}
 };
 const itemOptions = `<option value="">— {% trans "select item" %} —</option>` +
@@ -83,7 +95,7 @@ function updateStock(idx) {
   const stockEl = document.getElementById(`stock_${idx}`);
   const priceEl = document.getElementById(`price_${idx}`);
   if (pk && itemData[pk]) {
-    stockEl.textContent = itemData[pk].stock;
+    stockEl.textContent = (siteStock[siteSelect.value] || {})[pk] || 0;
     priceEl.value = itemData[pk].price;
   } else {
     stockEl.textContent = "—";
@@ -102,7 +114,22 @@ function addLine() {
     <td><button type="button" class="btn btn-danger btn-sm" onclick="removeLine(this)">✕</button></td>
   `;
   tbody.appendChild(tr);
+  filterItems();
 }
+function filterItems() {
+  const allowed = siteStock[siteSelect.value] || {};
+  document.querySelectorAll('#lines-body select[name$="_item"]').forEach(select => {
+    const previous = select.value;
+    select.innerHTML = itemOptions;
+    [...select.options].forEach(option => {
+      if (option.value && !allowed[option.value]) option.remove();
+    });
+    select.value = Object.hasOwn(allowed, previous) ? previous : '';
+    updateStock(Number(select.id.split('_')[1]));
+  });
+}
+siteSelect.addEventListener('change', filterItems);
+filterItems();
 function removeLine(btn) {
   if (document.querySelectorAll('#lines-body tr').length > 1)
     btn.closest('tr').remove();

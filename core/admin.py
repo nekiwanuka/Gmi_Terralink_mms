@@ -126,9 +126,9 @@ class LocationAdmin(admin.ModelAdmin):
 
 @admin.register(Quotation)
 class QuotationAdmin(admin.ModelAdmin):
-    list_display = ("code", "client", "status", "quote_date", "valid_until")
-    list_filter = ("status",)
-    search_fields = ("code", "client__name")
+    list_display = ("code", "client", "site", "front_store", "status", "quote_date", "valid_until")
+    list_filter = ("status", "site")
+    search_fields = ("code", "client__name", "site__name", "front_store__code")
     date_hierarchy = "quote_date"
     inlines = [QuotationLineInline]
 
@@ -360,13 +360,14 @@ class PaymentAdmin(ReadOnlyTimestampsMixin, admin.ModelAdmin):
         "invoice",
         "amount",
         "mode",
+        "transaction_id",
         "is_refunded",
         "refunded_by",
         "locked_display",
         "created_at",
     )
     list_filter = ("mode", "is_refunded", "refunded_by")
-    search_fields = ("invoice__code", "invoice__client__name")
+    search_fields = ("invoice__code", "invoice__client__name", "transaction_id")
     date_hierarchy = "created_at"
 
     @admin.display(boolean=True, description="Locked")

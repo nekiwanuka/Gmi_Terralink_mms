@@ -211,7 +211,7 @@ class MiningEntryForm(_StyledMixin, forms.ModelForm):
 class QuotationForm(_StyledMixin, forms.ModelForm):
     class Meta:
         model = Quotation
-        fields = ["client", "quote_date", "valid_until", "notes"]
+        fields = ["site", "client", "quote_date", "valid_until", "notes"]
         widgets = {
             "quote_date": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
             "valid_until": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),

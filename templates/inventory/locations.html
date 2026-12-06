@@ -3,7 +3,7 @@
 {% block title %}{% trans "Locations" %}{% endblock %}
 {% block content %}
 <h2>{% trans "Locations and stock places" %}</h2>
-<p class="muted" title="The code contains the full hierarchy, for example KAM-CEN-W01-S01-H01.">{% trans "Location → Site → Warehouse → Partition store → Shelf. One front store serves all sites in its location." %}</p>
+<p class="muted" title="The code contains the full hierarchy, for example KAM-CEN-W01-S01-H01.">{% trans "Location → Site → Warehouse → Partition store → Shelf. Each site has its own front store." %}</p>
 <div class="panel">
   <h3>{% trans "1. Locations" %}</h3>
   <form method="post" class="form-row">{% csrf_token %}<input type="hidden" name="action" value="geographic_location" />
@@ -30,20 +30,20 @@
 </div>
 <div class="panel">
   <h3>{% trans "3. Warehouses, partition stores and shelves" %}</h3>
-  <p class="muted" title="The generated code identifies every level without repeating the path. A partition store is an internal part of a warehouse.">{% trans "Choose location, then site. Codes are generated automatically. Front stores belong directly to a location." %}</p>
+  <p class="muted" title="The generated code identifies every level without repeating the path. A partition store is an internal part of a warehouse.">{% trans "Choose location, then site. Codes are generated automatically. Each site has its own front store." %}</p>
   <form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.5rem;align-items:end">{% csrf_token %}
     <div class="form-group"><label>{% trans "Location" %}</label><select name="geographic_location" id="location-area" required><option value="">{% trans "Select location" %}</option>{% for area in geographic_locations %}<option value="{{ area.pk }}">{{ area }}</option>{% endfor %}</select></div>
     <div class="form-group" id="site-wrap"><label>{% trans "Site" %}</label><select name="site" id="location-site"><option value="">{% trans "Select site" %}</option>{% for site in sites %}<option value="{{ site.pk }}" data-area="{{ site.location_id }}">{{ site.code }} — {{ site.name }}</option>{% endfor %}</select></div>
     <div class="form-group"><label>{% trans "Name" %}</label><input name="name" required /></div>
     <div class="form-group"><label>{% trans "Kind" %}</label><select name="kind" id="location-kind"><option value="Warehouse">{% trans "Warehouse" %}</option><option value="Store">{% trans "Partition / front store" %}</option><option value="Shelf">{% trans "Shelf" %}</option></select></div>
-    <div class="form-group" id="store-role-wrap"><label title="Partition stores are internal sections of a warehouse; front stores sell goods">{% trans "Store purpose" %}</label><select name="role" id="location-role"><option value="Internal">{% trans "Partition store" %}</option><option value="Front">{% trans "Front store (one per location)" %}</option></select></div>
+    <div class="form-group" id="store-role-wrap"><label title="Partition stores are internal sections of a warehouse; front stores sell goods">{% trans "Store purpose" %}</label><select name="role" id="location-role"><option value="Internal">{% trans "Partition store" %}</option><option value="Front">{% trans "Front store (one per site)" %}</option></select></div>
     <div class="form-group"><label title="Choose the warehouse for a partition store, or partition store for a shelf">{% trans "Parent" %}</label><select name="parent" id="location-parent"><option value="">— {% trans "None" %} —</option>{% for loc in locations %}<option value="{{ loc.pk }}" data-kind="{{ loc.kind }}" data-area="{{ loc.geographic_location_id }}" data-site="{{ loc.site_id|default:'' }}">{{ loc.path }}</option>{% endfor %}</select></div>
     <button class="btn btn-primary" type="submit">{% trans "Add stock place" %}</button>
   </form>
 </div>
-<div class="panel"><table><thead><tr><th>{% trans "Code" %}</th><th>{% trans "Name" %}</th><th>{% trans "Type" %}</th></tr></thead><tbody>
-  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td><form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form></td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td></tr>
-  {% empty %}<tr><td colspan="3" style="text-align:center;padding:20px">{% trans "No stock places yet." %}</td></tr>{% endfor %}
+<div class="panel"><table><thead><tr><th>{% trans "Code" %}</th><th>{% trans "Site" %}</th><th>{% trans "Name" %}</th><th>{% trans "Type" %}</th></tr></thead><tbody>
+  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td>{{ loc.site.name }}</td><td><form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form></td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="4" style="text-align:center;padding:20px">{% trans "No stock places yet." %}</td></tr>{% endfor %}
 </tbody></table></div>
 <script>
 (() => {
@@ -57,8 +57,8 @@
   function update() {
     const front = kind.value === 'Store' && role.value === 'Front';
     roleWrap.hidden = kind.value !== 'Store';
-    siteWrap.hidden = front;
-    site.required = !front;
+    siteWrap.hidden = false;
+    site.required = true;
     [...site.options].forEach(option => { if (option.value) option.hidden = option.dataset.area !== area.value; });
     if (site.selectedOptions[0]?.hidden) site.value = '';
     const needed = kind.value === 'Store' && !front ? 'Warehouse' : kind.value === 'Shelf' ? 'Store' : '';

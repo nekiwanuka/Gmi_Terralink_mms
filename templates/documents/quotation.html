@@ -51,6 +51,8 @@
         <h4>{% trans "Quotation Status" %}</h4>
         <p><strong>{% trans "Status" %}:</strong> {% trans quote.status %}</p>
         <p><strong>{% trans "Currency" %}:</strong> {{ currency_code }}</p>
+        {% if quote.site %}<p><strong>{% trans "Site" %}:</strong> {{ quote.site.location.name }} / {{ quote.site.name }}</p>
+        <p><strong>{% trans "Front store" %}:</strong> {{ quote.front_store.code }}</p>{% endif %}
         {% if quote.converted_sales_order %}<p><strong>{% trans "Order" %}:</strong> {{ quote.converted_sales_order.code }}</p>{% endif %}
       </div>
     </div>

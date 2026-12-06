@@ -23,8 +23,8 @@
       <td>REQ-{{ r.pk }}</td>
       <td>{{ r.item.sku }} — {{ r.item.name }}</td>
       <td>{{ r.quantity }}</td>
-      <td>{{ r.source.path }}</td>
-      <td>{{ r.destination.path }}</td>
+      <td><strong>{{ r.source.path }}</strong><br /><small class="muted">{{ r.source.site.name }}</small></td>
+      <td><strong>{{ r.destination.path }}</strong><br /><small class="muted">{{ r.destination.site.name }}</small></td>
       <td><span class="status-pill status-{{ r.status|lower }}">{% trans r.status %}</span></td>
       <td>{{ r.requested_by|default:"-" }}</td>
       <td>{{ r.created_at|date:"Y-m-d H:i" }}</td>

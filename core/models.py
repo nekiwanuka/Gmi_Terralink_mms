@@ -378,6 +378,14 @@ class Quotation(TimeStampedModel):
     ]
 
     code = models.CharField(max_length=30, unique=True)
+    site = models.ForeignKey(
+        "Site", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="quotations",
+    )
+    front_store = models.ForeignKey(
+        "Location", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="quotations",
+    )
     client = models.ForeignKey(
         Client, on_delete=models.PROTECT, related_name="quotations"
     )
@@ -394,6 +402,15 @@ class Quotation(TimeStampedModel):
         blank=True,
         related_name="source_quotation",
     )
+
+    def clean(self):
+        super().clean()
+        if self.site_id and self.front_store_id and (
+            self.front_store.kind != Location.KIND_STORE
+            or self.front_store.role != Location.ROLE_FRONT
+            or self.front_store.site_id != self.site_id
+        ):
+            raise ValidationError("The quotation front store must belong to its site.")
 
     @property
     def subtotal(self):
@@ -482,6 +499,7 @@ class Payment(TimeStampedModel):
     )
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     mode = models.CharField(max_length=20, choices=MODE_CHOICES)
+    transaction_id = models.CharField(max_length=100, blank=True)
     is_refunded = models.BooleanField(default=False)
     refunded_at = models.DateTimeField(null=True, blank=True)
     refunded_by = models.ForeignKey(
@@ -493,6 +511,9 @@ class Payment(TimeStampedModel):
     )
 
     def clean(self):
+        self.transaction_id = (self.transaction_id or "").strip()
+        if self.mode in (self.MODE_MOBILE, self.MODE_BANK) and not self.transaction_id:
+            raise ValidationError({"transaction_id": "Enter the transaction ID for this payment method."})
         if self.invoice_id and self.amount > self.invoice.balance:
             raise ValidationError("Payment amount cannot exceed invoice balance.")
 
@@ -513,7 +534,7 @@ class Payment(TimeStampedModel):
                 original = None
             if original and original.invoice_id and original.invoice.is_fully_paid:
                 # Allow no-op saves (same field values) only.
-                tracked = ("invoice_id", "amount", "mode", "is_refunded")
+                tracked = ("invoice_id", "amount", "mode", "transaction_id", "is_refunded")
                 changed = any(getattr(original, f) != getattr(self, f) for f in tracked)
                 if changed:
                     raise ValidationError("Payment is locked: invoice is fully paid.")
@@ -696,6 +717,15 @@ def get_stock_quantity(item, location):
     )
 
 
+def get_available_front_store_quantity(item, front_store):
+    """Physical selling stock less quantities committed to processing orders."""
+    reserved = SalesOrderLine.objects.filter(
+        item=item, sales_order__front_store=front_store,
+        sales_order__status=SalesOrder.STATUS_PROCESSING,
+    ).aggregate(total=Sum("quantity"))["total"] or 0
+    return max(0, get_stock_quantity(item, front_store) - reserved)
+
+
 @transaction.atomic
 def create_sales_order_with_invoice(
     *,
@@ -707,6 +737,7 @@ def create_sales_order_with_invoice(
     discount_amount=Decimal("0"),
     tax_amount=Decimal("0"),
     payment_method=Payment.MODE_CASH,
+    payment_transaction_id="",
     salesperson=None,
     front_store=None,
 ):
@@ -767,7 +798,10 @@ def create_sales_order_with_invoice(
     )
 
     if deposit and deposit > 0:
-        create_payment_and_receipt(invoice=invoice, amount=deposit, mode=payment_method)
+        create_payment_and_receipt(
+            invoice=invoice, amount=deposit, mode=payment_method,
+            transaction_id=payment_transaction_id,
+        )
 
     return order
 
@@ -792,6 +826,22 @@ def convert_quotation_to_sales_order(
         )
     if not lines:
         raise ValidationError("Quotation has no lines to convert.")
+
+    if quotation.site_id:
+        if not quotation.front_store_id or front_store != quotation.front_store:
+            raise ValidationError("The sale must use the quotation site's front store.")
+        requested = {}
+        for line in lines:
+            requested[line["item"].pk] = requested.get(line["item"].pk, 0) + line["quantity"]
+        for item_id, quantity in requested.items():
+            item = next(line["item"] for line in lines if line["item"].pk == item_id)
+            available = get_available_front_store_quantity(item, quotation.front_store)
+            if available < quantity:
+                raise ValidationError(
+                    f"Only {available} {item.unit} of {item.sku} remain "
+                    f"at {quotation.front_store.code}. Request stock before converting."
+                )
+        allow_override = False
 
     order = create_sales_order_with_invoice(
         client=quotation.client,
@@ -890,7 +940,7 @@ def deliver_sales_order(order):
 
 
 @transaction.atomic
-def create_payment_and_receipt(*, invoice, amount, mode):
+def create_payment_and_receipt(*, invoice, amount, mode, transaction_id=""):
     amount = Decimal(amount)
     if invoice.is_fully_paid:
         raise ValidationError(
@@ -901,7 +951,12 @@ def create_payment_and_receipt(*, invoice, amount, mode):
     if amount > invoice.balance:
         raise ValidationError("Payment amount cannot exceed invoice balance.")
 
-    payment = Payment.objects.create(invoice=invoice, amount=amount, mode=mode)
+    payment = Payment(
+        invoice=invoice, amount=amount, mode=mode,
+        transaction_id=transaction_id,
+    )
+    payment.full_clean()
+    payment.save()
     receipt = Receipt.objects.create(code=generate_code("RCP"), payment=payment)
 
     invoice.recalc()
@@ -1167,8 +1222,8 @@ class Location(models.Model):
     class Meta:
         ordering = ["kind", "name"]
         constraints = [models.UniqueConstraint(
-            fields=["geographic_location"], condition=Q(kind="Store", role="Front"),
-            name="one_front_store_per_location",
+            fields=["site"], condition=Q(kind="Store", role="Front"),
+            name="one_front_store_per_site",
         )]
 
     def __str__(self):
@@ -1189,17 +1244,16 @@ class Location(models.Model):
                 self.geographic_location_id = parent.geographic_location_id
         if self.kind == self.KIND_STORE and self.role == self.ROLE_FRONT:
             if self.parent_id:
-                raise ValidationError({"parent": "A front store belongs to a location, not a warehouse."})
-            if self.site_id and not self.geographic_location_id:
-                self.geographic_location_id = self.site.location_id
-            if not self.geographic_location_id:
-                raise ValidationError({"geographic_location": "Select a location for the front store."})
-            self.site = None
+                raise ValidationError({"parent": "A front store belongs to a site, not a warehouse."})
+            if not self.site_id:
+                raise ValidationError({"site": "Select a site for the front store."})
+            if self.geographic_location_id and self.geographic_location_id != self.site.location_id:
+                raise ValidationError({"geographic_location": "Front store and site must be in the same location."})
+            self.geographic_location_id = self.site.location_id
             return
         if self.parent_id and parent and parent.role == self.ROLE_FRONT:
             if self.kind != self.KIND_SHELF:
                 raise ValidationError({"kind": "Only a shelf can be inside a front store."})
-            self.site = None
             return
         if not self.site_id:
             self.site = get_main_site()
@@ -1276,14 +1330,14 @@ class Location(models.Model):
 
     @classmethod
     def front_stores(cls):
-        return cls.objects.filter(kind=cls.KIND_STORE, role=cls.ROLE_FRONT)
+        return cls.objects.filter(kind=cls.KIND_STORE, role=cls.ROLE_FRONT, site__isnull=False)
 
     @classmethod
     def next_code(cls, *, site=None, geographic_location=None, kind, parent=None, role=ROLE_INTERNAL):
         if kind in (cls.KIND_STORE, cls.KIND_SHELF) and role != cls.ROLE_FRONT and parent is None:
             raise ValidationError("Select the parent warehouse or partition store.")
         if role == cls.ROLE_FRONT and kind == cls.KIND_STORE:
-            prefix = f"{geographic_location.code}-F"
+            prefix = f"{site.location.code}-{site.code}-F"
         elif kind == cls.KIND_WAREHOUSE:
             prefix = f"{site.location.code}-{site.code}-W"
         elif kind == cls.KIND_STORE:
@@ -1415,6 +1469,7 @@ def get_main_store():
             "code": "MAIN-STORE",
             "kind": Location.KIND_STORE,
             "role": Location.ROLE_FRONT,
+            "site": main_warehouse.site,
             "geographic_location": main_warehouse.geographic_location,
         },
     )
