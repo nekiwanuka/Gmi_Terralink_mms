@@ -34,6 +34,9 @@ def assign_front_stores_to_sites(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # PostgreSQL cannot create the new partial unique index while the FK
+    # updates above still have pending trigger events in the same transaction.
+    atomic = False
     dependencies = [("core", "0024_payment_transaction_id")]
 
     operations = [
@@ -48,7 +51,9 @@ class Migration(migrations.Migration):
                                     related_name="quotations", to="core.location"),
         ),
         migrations.RemoveConstraint(model_name="location", name="one_front_store_per_location"),
-        migrations.RunPython(assign_front_stores_to_sites, migrations.RunPython.noop),
+        migrations.RunPython(
+            assign_front_stores_to_sites, migrations.RunPython.noop, atomic=True,
+        ),
         migrations.AddConstraint(
             model_name="location",
             constraint=models.UniqueConstraint(
