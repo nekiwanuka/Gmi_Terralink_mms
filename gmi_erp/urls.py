@@ -39,6 +39,10 @@ from core.views import (
     payroll_create,
     payroll_list,
     procurement_create,
+    procurement_detail,
+    procurement_add_line,
+    procurement_update_line,
+    procurement_delete_line,
     procurement_list,
     procurement_split_line,
     procurement_update_status,
@@ -101,6 +105,10 @@ urlpatterns = [
     # Procurement
     path("procurement/", procurement_list, name="procurement_list"),
     path("procurement/new/", procurement_create, name="procurement_create"),
+    path("procurement/<int:pk>/", procurement_detail, name="procurement_detail"),
+    path("procurement/<int:pk>/entries/add/", procurement_add_line, name="procurement_add_line"),
+    path("procurement/entries/<int:pk>/update/", procurement_update_line, name="procurement_update_line"),
+    path("procurement/entries/<int:pk>/delete/", procurement_delete_line, name="procurement_delete_line"),
     path(
         "procurement/lines/<int:pk>/split/",
         procurement_split_line,

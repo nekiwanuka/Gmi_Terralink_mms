@@ -1047,6 +1047,60 @@ class PurchaseOrderSplitTests(TestCase):
             unit_price=Decimal("10.00"),
         )
 
+    def test_order_list_links_to_detail_without_expanding_entries(self):
+        self.client.force_login(get_user_model().objects.create_superuser(
+            username="po-list-admin", password="secret",
+        ))
+        response = self.client.get("/procurement/")
+        self.assertContains(response, f"/procurement/{self.po.pk}/")
+        self.assertNotContains(response, "CHAIR-001")
+        self.assertContains(self.client.get(f"/procurement/{self.po.pk}/"), "CHAIR-001")
+
+    def test_order_detail_can_add_edit_and_delete_entry(self):
+        self.client.force_login(get_user_model().objects.create_superuser(
+            username="po-entry-admin", password="secret",
+        ))
+        another = InventoryItem.objects.create(
+            sku="DESK-001", name="Desk", category="Furniture", unit="Piece",
+        )
+        add_url = f"/procurement/{self.po.pk}/entries/add/"
+        self.client.post(add_url, {"item": another.pk, "quantity": "2", "unit_price": "8.50"})
+        entry = self.po.lines.get(item=another)
+        self.client.post(f"/procurement/entries/{entry.pk}/update/", {
+            "quantity": "3", "unit_price": "9.25",
+        })
+        entry.refresh_from_db()
+        self.assertEqual((entry.quantity, entry.unit_price), (3, Decimal("9.25")))
+        self.client.post(f"/procurement/entries/{entry.pk}/delete/")
+        self.assertFalse(self.po.lines.filter(pk=entry.pk).exists())
+        self.client.post(add_url, {"item": self.item.pk, "quantity": "1", "unit_price": "1"})
+        self.assertEqual(self.po.lines.count(), 1)
+
+    def test_received_order_entries_cannot_be_changed(self):
+        self.client.force_login(get_user_model().objects.create_superuser(
+            username="po-received-admin", password="secret",
+        ))
+        self.po.received_at = timezone.now()
+        self.po.save(update_fields=["received_at"])
+        self.client.post(f"/procurement/entries/{self.line.pk}/update/", {
+            "quantity": "1", "unit_price": "1",
+        })
+        self.client.post(f"/procurement/entries/{self.line.pk}/delete/")
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantity, 12)
+
+    def test_split_linked_entry_cannot_be_deleted(self):
+        self.client.force_login(get_user_model().objects.create_superuser(
+            username="po-split-admin", password="secret",
+        ))
+        split_po = split_purchase_order_line(
+            parent_line=self.line, supplier=self.split_supplier, quantity=4,
+        )
+        self.client.post(f"/procurement/entries/{self.line.pk}/delete/")
+        self.client.post(f"/procurement/entries/{split_po.lines.get().pk}/delete/")
+        self.assertTrue(PurchaseOrderLine.objects.filter(pk=self.line.pk).exists())
+        self.assertTrue(split_po.lines.exists())
+
     def test_split_creates_child_po_and_leaves_balance_on_main_po(self):
         split_po = split_purchase_order_line(
             parent_line=self.line,

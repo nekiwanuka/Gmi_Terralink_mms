@@ -848,7 +848,6 @@ def procurement_list(request):
     status_filter = request.GET.get("status", "")
     pos = (
         PurchaseOrder.objects.select_related("supplier", "parent_order")
-        .prefetch_related("lines__item")
         .order_by("-id")
     )
     if status_filter:
@@ -862,11 +861,87 @@ def procurement_list(request):
         "procurement/list.html",
         {
             "pos": pos,
-            "suppliers": Supplier.objects.order_by("name"),
             "status_choices": PurchaseOrder.STATUS_CHOICES,
             "current_status": status_filter,
         },
     )
+
+
+@role_required("Owner", "Procurement", "Warehouse", "Finance")
+def procurement_detail(request, pk):
+    po = get_object_or_404(
+        PurchaseOrder.objects.select_related("supplier", "parent_order")
+        .prefetch_related("lines__item", "lines__split_orders"), pk=pk,
+    )
+    return render(request, "procurement/detail.html", {
+        "po": po,
+        "items": InventoryItem.objects.order_by("name"),
+        "suppliers": Supplier.objects.exclude(pk=po.supplier_id).order_by("name"),
+        "status_choices": PurchaseOrder.STATUS_CHOICES,
+    })
+
+
+def _po_line_values(request):
+    try:
+        quantity = int(request.POST.get("quantity", ""))
+        price = Decimal(request.POST.get("unit_price", ""))
+        DecimalValidator(14, 2)(price)
+    except (ValueError, ArithmeticError, ValidationError) as exc:
+        raise ValidationError("Enter a whole-number quantity and a valid unit price.") from exc
+    if quantity < 1 or not price.is_finite() or price < 0:
+        raise ValidationError("Quantity must be positive and price cannot be negative.")
+    return quantity, price
+
+
+@role_required("Owner", "Procurement", "Warehouse")
+def procurement_add_line(request, pk):
+    po = get_object_or_404(PurchaseOrder, pk=pk)
+    if request.method == "POST":
+        try:
+            if po.received_at or po.is_split:
+                raise ValidationError("Received and split purchase orders cannot add entries.")
+            item = InventoryItem.objects.get(pk=request.POST.get("item"))
+            if po.lines.filter(item=item).exists():
+                raise ValidationError("This item is already on the purchase order.")
+            quantity, price = _po_line_values(request)
+            PurchaseOrderLine.objects.create(
+                purchase_order=po, item=item, quantity=quantity, unit_price=price,
+            )
+            messages.success(request, "Entry added.")
+        except (InventoryItem.DoesNotExist, ValueError):
+            messages.error(request, "Choose a valid item.")
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+    return redirect("procurement_detail", pk=pk)
+
+
+@role_required("Owner", "Procurement", "Warehouse")
+def procurement_update_line(request, pk):
+    line = get_object_or_404(PurchaseOrderLine.objects.select_related("purchase_order"), pk=pk)
+    if request.method == "POST":
+        try:
+            if line.purchase_order.received_at or line.purchase_order.is_split or line.split_orders.exists():
+                raise ValidationError("Received or split-linked entries cannot be edited here.")
+            quantity, price = _po_line_values(request)
+            line.quantity = quantity
+            line.unit_price = price
+            line.save(update_fields=["quantity", "unit_price"])
+            messages.success(request, "Entry updated.")
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+    return redirect("procurement_detail", pk=line.purchase_order_id)
+
+
+@role_required("Owner", "Procurement", "Warehouse")
+def procurement_delete_line(request, pk):
+    line = get_object_or_404(PurchaseOrderLine.objects.select_related("purchase_order"), pk=pk)
+    if request.method == "POST":
+        if line.purchase_order.received_at or line.purchase_order.is_split or line.split_orders.exists():
+            messages.error(request, "Received or split-linked entries cannot be deleted.")
+        else:
+            line.delete()
+            messages.success(request, "Entry deleted.")
+    return redirect("procurement_detail", pk=line.purchase_order_id)
 
 
 @role_required("Owner", "Procurement", "Warehouse")
@@ -948,7 +1023,7 @@ def procurement_update_status(request, pk):
             messages.error(request, "; ".join(
                 str(error) for errors in form.errors.values() for error in errors
             ))
-    return redirect("procurement_list")
+    return redirect("procurement_detail", pk=pk)
 
 
 @role_required("Owner", "Procurement", "Warehouse")
@@ -972,7 +1047,7 @@ def procurement_split_line(request, pk):
             messages.error(request, "Choose a supplier for the split quantity.")
         except (ValidationError, ValueError) as e:
             messages.error(request, str(e))
-    return redirect("procurement_list")
+    return redirect("procurement_detail", pk=line.purchase_order_id)
 
 
 @role_required("Owner", "Procurement", "Warehouse")
@@ -992,7 +1067,7 @@ def procurement_update_split_quantity(request, pk):
             ValueError,
         ) as e:
             messages.error(request, str(e))
-    return redirect("procurement_list")
+    return redirect("procurement_detail", pk=pk)
 
 
 @role_required("Owner", "Procurement", "Warehouse")
@@ -1019,7 +1094,7 @@ def warehouse_receive(request, pk):
             require_stock_place_access(request.user, warehouse)
             receive_purchase_order(po, line_updates, destination_warehouse=warehouse)
             messages.success(request, f"PO {po.code} received. Inventory updated.")
-            return redirect("procurement_list")
+            return redirect("procurement_detail", pk=pk)
         except (ValidationError, ValueError, TypeError) as e:
             messages.error(request, str(e))
     return render(
