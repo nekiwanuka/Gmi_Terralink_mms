@@ -32,12 +32,13 @@
           </div>
           <div>
             <label class="form-label">{% trans "Customer" %}</label>
-            <select name="client" class="form-input">
+            <select name="client" id="pos-client" class="form-input">
               <option value="">{% trans "Walk-in customer" %}</option>
               {% for c in clients %}
                 <option value="{{ c.pk }}" {% if request.POST.client == c.pk|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>
               {% endfor %}
             </select>
+            <small><a href="/contacts/clients/" target="_blank" rel="noopener">{% trans "Add a customer for credit" %} ↗</a></small>
           </div>
           <div>
             <label class="form-label">{% trans "Payment Method" %}</label>
@@ -98,10 +99,20 @@
     <aside class="pos-checkout">
       <section class="pos-card pos-checkout-card">
         <h3>{% trans "Checkout" %}</h3>
+        <fieldset class="pos-sale-type">
+          <legend class="form-label">{% trans "Sale type" %}</legend>
+          <label><input type="radio" name="sale_type" value="pay_now" {% if request.POST.sale_type != 'credit' %}checked{% endif %}> {% trans "Pay now" %}</label>
+          <label><input type="radio" name="sale_type" value="credit" {% if request.POST.sale_type == 'credit' %}checked{% endif %}> {% trans "Sell on credit" %}</label>
+        </fieldset>
+        <div id="pos-credit-fields" class="pos-credit-fields" {% if request.POST.sale_type != 'credit' %}hidden{% endif %}>
+          <label class="form-label" for="credit-due-date">{% trans "Payment due date" %}</label>
+          <input type="date" name="credit_due_date" id="credit-due-date" min="{{ today|date:'Y-m-d' }}" value="{{ request.POST.credit_due_date }}" {% if request.POST.sale_type == 'credit' %}required{% endif %}>
+          <small class="muted">{% trans "Select a named customer. The unpaid balance will appear on their invoice and can be paid later." %}</small>
+        </div>
         <div class="pos-money-fields">
           <div>
             <label class="form-label" id="deposit-label">{% trans "Cash tendered / Amount paid" %} ({{ currency_code }})</label>
-            <input type="number" name="deposit" id="deposit" value="{{ request.POST.deposit|default:'0' }}" min="0" step="0.01" />
+            <input type="number" name="deposit" id="deposit" value="{{ request.POST.deposit|default:'0' }}" min="0" step="0.01" {% if request.method == 'POST' %}data-edited="1"{% endif %} />
           </div>
           <div>
             <label class="form-label">{% trans "Discount" %} ({{ currency_code }})</label>
@@ -149,6 +160,22 @@ const itemOptions = document.querySelector('.line-item').innerHTML;
 const moneyLabel = "{{ currency_code }}";
 const balanceDueText = "{% trans 'Balance Due' %}";
 const changeText = "{% trans 'Change' %}";
+const creditDueDate = document.getElementById('credit-due-date');
+const creditFields = document.getElementById('pos-credit-fields');
+const clientSelect = document.getElementById('pos-client');
+const depositInput = document.getElementById('deposit');
+
+function isCreditSale() {
+  return document.querySelector('[name="sale_type"]:checked')?.value === 'credit';
+}
+
+function updateSaleType() {
+  const credit = isCreditSale();
+  creditFields.hidden = !credit;
+  creditDueDate.required = credit;
+  clientSelect.required = credit;
+  updateTotals();
+}
 
 function posLines() {
   return Array.from(document.querySelectorAll('#lines-body .pos-line'));
@@ -230,9 +257,10 @@ function updateTotals() {
   });
   const discount = numberValue('#discount');
   const tax = numberValue('#tax');
+  const grandTotal = Math.max(0, subtotal - discount + tax);
+  if (!depositInput.dataset.edited) depositInput.value = isCreditSale() ? '0' : grandTotal.toFixed(2);
   const deposit = numberValue('#deposit');
   const isCash = document.querySelector('[name="payment_method"]').value === 'Cash';
-  const grandTotal = Math.max(0, subtotal - discount + tax);
   const balance = grandTotal - deposit;
   document.getElementById('subtotal').textContent = subtotal.toFixed(0);
   document.getElementById('discount_total').textContent = discount.toFixed(0);
@@ -310,9 +338,16 @@ document.getElementById('lines-body').addEventListener('click', (event) => {
   updateTotals();
 });
 ['deposit', 'discount', 'tax'].forEach((id) => {
-  document.getElementById(id).addEventListener('input', updateTotals);
+  document.getElementById(id).addEventListener('input', () => {
+    if (id === 'deposit') depositInput.dataset.edited = '1';
+    updateTotals();
+  });
 });
 document.querySelector('[name="payment_method"]').addEventListener('change', updateTotals);
+document.querySelectorAll('[name="sale_type"]').forEach(radio => radio.addEventListener('change', () => {
+  depositInput.dataset.edited = '';
+  updateSaleType();
+}));
 
 reindexLines();
 if (initialLines.length) {
@@ -326,6 +361,6 @@ if (initialLines.length) {
     updateStock(row);
   });
 }
-updateTotals();
+updateSaleType();
 </script>
 {% endblock %}

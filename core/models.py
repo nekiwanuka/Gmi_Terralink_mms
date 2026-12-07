@@ -274,6 +274,7 @@ class SalesOrder(TimeStampedModel):
     STATUS_AWAITING = "Awaiting Stock"
     STATUS_DELIVERED = "Delivered"
 
+    PAYMENT_UNPAID = "Unpaid"
     PAYMENT_PARTIAL = "Partially Paid"
     PAYMENT_PAID = "Paid"
     MODE_CASH = "Cash"
@@ -294,6 +295,7 @@ class SalesOrder(TimeStampedModel):
     ]
 
     PAYMENT_CHOICES = [
+        (PAYMENT_UNPAID, _("Unpaid")),
         (PAYMENT_PARTIAL, _("Partially Paid")),
         (PAYMENT_PAID, _("Paid")),
     ]
@@ -315,7 +317,7 @@ class SalesOrder(TimeStampedModel):
         max_length=30, choices=STATUS_CHOICES, default=STATUS_PENDING
     )
     payment_status = models.CharField(
-        max_length=20, choices=PAYMENT_CHOICES, default=PAYMENT_PARTIAL
+        max_length=20, choices=PAYMENT_CHOICES, default=PAYMENT_UNPAID
     )
 
     allow_no_stock_override = models.BooleanField(default=False)
@@ -324,6 +326,8 @@ class SalesOrder(TimeStampedModel):
     payment_method = models.CharField(
         max_length=20, choices=MODE_CHOICES, default=MODE_CASH
     )
+    is_credit_sale = models.BooleanField(default=False)
+    credit_due_date = models.DateField(null=True, blank=True)
     salesperson = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -758,6 +762,8 @@ def create_sales_order_with_invoice(
     front_store=None,
     fulfill_immediately=False,
     pos_submission_key=None,
+    is_credit_sale=False,
+    credit_due_date=None,
 ):
     store = front_store or get_main_store()
     if store.kind != Location.KIND_STORE or store.role != Location.ROLE_FRONT:
@@ -804,6 +810,26 @@ def create_sales_order_with_invoice(
         deposit = min(deposit, total_due)  # Tender above total is change, not revenue.
     elif deposit > total_due:
         raise ValidationError("Payment amount cannot exceed the sale total.")
+    if is_credit_sale:
+        client = Client.objects.select_for_update().get(pk=client.pk)
+        if client.name.strip().casefold() == "walk-in customer":
+            raise ValidationError("Choose a named customer for a credit sale.")
+        if not credit_due_date or credit_due_date < timezone.localdate():
+            raise ValidationError("Choose a credit due date of today or later.")
+        credit_amount = total_due - deposit
+        if credit_amount <= 0:
+            raise ValidationError("This sale is fully paid. Choose Pay now instead of credit.")
+        if client.credit_limit > 0:
+            outstanding = Invoice.objects.filter(client=client).aggregate(
+                total=Sum("balance")
+            )["total"] or Decimal("0")
+            if outstanding + credit_amount > client.credit_limit:
+                raise ValidationError(
+                    f"Credit limit exceeded. {client.name} has {outstanding:.2f} outstanding "
+                    f"against a {client.credit_limit:.2f} limit."
+                )
+    elif fulfill_immediately and deposit < total_due:
+        raise ValidationError("Enter full payment or choose Sell on credit before handover.")
     order = SalesOrder.objects.create(
         code=generate_code("SO"),
         client=client,
@@ -812,6 +838,10 @@ def create_sales_order_with_invoice(
         discount_amount=discount_amount,
         tax_amount=tax_amount,
         payment_method=payment_method,
+        payment_status=(SalesOrder.PAYMENT_PAID if total_due == 0 else
+                        SalesOrder.PAYMENT_UNPAID if deposit == 0 else SalesOrder.PAYMENT_PARTIAL),
+        is_credit_sale=is_credit_sale,
+        credit_due_date=credit_due_date if is_credit_sale else None,
         salesperson=salesperson,
         front_store=store,
         pos_submission_key=pos_submission_key,

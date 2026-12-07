@@ -197,6 +197,8 @@ class SalesOrderAdmin(admin.ModelAdmin):
         "front_store",
         "status",
         "payment_status",
+        "is_credit_sale",
+        "credit_due_date",
         "payment_method",
         "salesperson",
         "total_due_display",
@@ -204,7 +206,7 @@ class SalesOrderAdmin(admin.ModelAdmin):
         "estimated_delivery_date",
         "actual_delivery_date",
     )
-    list_filter = ("status", "payment_status", "payment_method", "salesperson")
+    list_filter = ("status", "payment_status", "is_credit_sale", "payment_method", "salesperson")
     search_fields = ("code", "client__name", "salesperson__username")
     date_hierarchy = "sale_datetime"
     inlines = [SalesOrderLineInline]

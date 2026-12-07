@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import (
@@ -95,6 +96,8 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "actual_delivery_date",
             "status",
             "payment_status",
+            "is_credit_sale",
+            "credit_due_date",
             "allow_no_stock_override",
             "lines",
             "created_at",
@@ -115,6 +118,8 @@ class SalesOrderSerializer(serializers.ModelSerializer):
         estimated_delivery_date = validated_data.get("estimated_delivery_date")
         allow_override = validated_data.get("allow_no_stock_override", False)
         deposit = Decimal(self.context.get("deposit", "0") or "0")
+        is_credit_sale = validated_data.get("is_credit_sale", False)
+        credit_due_date = validated_data.get("credit_due_date")
 
         parsed_lines = []
         for line in lines:
@@ -126,13 +131,18 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                 }
             )
 
-        return create_sales_order_with_invoice(
-            client=client,
-            estimated_delivery_date=estimated_delivery_date,
-            allow_override=allow_override,
-            lines=parsed_lines,
-            deposit=deposit,
-        )
+        try:
+            return create_sales_order_with_invoice(
+                client=client,
+                estimated_delivery_date=estimated_delivery_date,
+                allow_override=allow_override,
+                lines=parsed_lines,
+                deposit=deposit,
+                is_credit_sale=is_credit_sale,
+                credit_due_date=credit_due_date,
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
 
 
 class PaymentSerializer(serializers.ModelSerializer):

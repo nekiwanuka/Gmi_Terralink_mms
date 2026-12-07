@@ -11,6 +11,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.translation import gettext as _
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -1226,6 +1227,7 @@ def sales_create(request):
         "site_stock": site_stock,
         "initial_lines": initial_lines,
         "submission_key": request.POST.get("submission_key") if request.method == "POST" else uuid.uuid4().hex,
+        "today": timezone.localdate(),
     }
     if request.method == "POST":
         if not store:
@@ -1242,6 +1244,14 @@ def sales_create(request):
         if action not in ("handover", "order"):
             messages.error(request, "Choose Complete & hand over or Save order/backorder.")
             return render(request, "sales/create.html", context)
+        sale_type = request.POST.get("sale_type", "pay_now")
+        if sale_type not in ("pay_now", "credit"):
+            messages.error(request, "Choose Pay now or Sell on credit.")
+            return render(request, "sales/create.html", context)
+        try:
+            credit_due_date = parse_date(request.POST.get("credit_due_date", "")) if sale_type == "credit" else None
+        except ValueError:
+            credit_due_date = None
         client_id = request.POST.get("client")
         try:
             deposit = Decimal(request.POST.get("deposit", "0") or "0")
@@ -1249,6 +1259,9 @@ def sales_create(request):
             tax = Decimal(request.POST.get("tax", "0") or "0")
         except (ValueError, ArithmeticError):
             messages.error(request, "Enter valid payment, discount and tax amounts.")
+            return render(request, "sales/create.html", context)
+        if sale_type == "credit" and not client_id:
+            messages.error(request, "Choose a named customer for a credit sale.")
             return render(request, "sales/create.html", context)
         if client_id:
             try:
@@ -1297,11 +1310,15 @@ def sales_create(request):
                 front_store=store,
                 fulfill_immediately=action == "handover",
                 pos_submission_key=submission_key,
+                is_credit_sale=sale_type == "credit",
+                credit_due_date=credit_due_date,
             )
             change = max(Decimal("0"), deposit - order.total_due) if action == "handover" and order.payment_method == Payment.MODE_CASH else Decimal("0")
             success = f"Sale {order.code} handed over." if action == "handover" else f"Order {order.code} saved; stock has not been handed over."
             if change:
                 success += f" Change due: {change:.2f}."
+            if order.is_credit_sale:
+                success += f" Credit balance due: {order.invoice.balance:.2f} by {order.credit_due_date}."
             messages.success(request, success)
             return redirect("sales_detail", pk=order.pk)
         except IntegrityError:

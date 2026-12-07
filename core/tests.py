@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 import uuid
 
 from django.contrib.auth import get_user_model
@@ -99,7 +100,7 @@ class ThemeColorSettingsTests(TestCase):
         login_page = self.client.get("/login/")
         self.assertContains(login_page, "Citi Scape Supplies", count=3)
         self.assertContains(login_page, "--brand-color: #265dc9")
-        self.assertContains(login_page, "/static/css/site.css?v=site-6")
+        self.assertContains(login_page, "/static/css/site.css?v=site-7")
         self.assertContains(login_page, "Kampala Central")
         self.assertContains(login_page, "+256700000001")
         self.assertContains(login_page, "hello@citiscape.example")
@@ -629,6 +630,107 @@ class StockHierarchyTests(TestCase):
         order = SalesOrder.objects.get()
         self.assertEqual(order.invoice.payments.get().transaction_id, "MM-123")
         self.assertEqual(get_stock_quantity(self.item, self.front), 2)
+
+    def test_pos_credit_sale_tracks_due_date_balance_and_later_payment(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=5,
+                              destination=self.front)
+        buyer = Client.objects.create(name="Credit Buyer", phone="123", credit_limit=100)
+        page = self.client.get("/sales/new/")
+        self.assertContains(page, 'value="credit"')
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "sale_type": "credit",
+            "credit_due_date": str(timezone.localdate()), "client": buyer.pk,
+            "payment_method": "Cash", "deposit": "5",
+            "line_0_item": self.item.pk, "line_0_qty": 2, "line_0_price": "10",
+        }
+        response = self.client.post("/sales/new/", payload)
+        self.assertEqual(response.status_code, 302)
+        order = SalesOrder.objects.get(pos_submission_key=payload["submission_key"])
+        self.assertTrue(order.is_credit_sale)
+        self.assertEqual(order.credit_due_date, timezone.localdate())
+        self.assertEqual(order.status, SalesOrder.STATUS_DELIVERED)
+        self.assertEqual(order.payment_status, SalesOrder.PAYMENT_PARTIAL)
+        self.assertEqual(order.invoice.paid_amount, Decimal("5"))
+        self.assertEqual(order.invoice.balance, Decimal("15"))
+        self.assertEqual(get_stock_quantity(self.item, self.front), 3)
+        self.assertContains(self.client.get(f"/sales/{order.pk}/"), "Credit sale")
+        create_payment_and_receipt(invoice=order.invoice, amount=Decimal("15"), mode="Cash")
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, SalesOrder.PAYMENT_PAID)
+        self.assertEqual(order.invoice.balance, Decimal("0"))
+
+    def test_pos_unpaid_credit_requires_customer_and_due_date(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=5,
+                              destination=self.front)
+        buyer = Client.objects.create(name="Credit Buyer", phone="123", credit_limit=30)
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "sale_type": "credit",
+            "credit_due_date": str(timezone.localdate()), "payment_method": "Cash",
+            "deposit": "0", "line_0_item": self.item.pk,
+            "line_0_qty": 2, "line_0_price": "10",
+        }
+        self.assertContains(self.client.post("/sales/new/", payload), "named customer")
+        self.assertContains(self.client.post("/sales/new/", {
+            **payload, "client": buyer.pk, "credit_due_date": "bad-date",
+        }), "Choose a credit due date")
+        self.assertFalse(SalesOrder.objects.exists())
+        self.client.post("/sales/new/", {**payload, "client": buyer.pk})
+        order = SalesOrder.objects.get()
+        self.assertEqual(order.payment_status, SalesOrder.PAYMENT_UNPAID)
+        self.assertEqual(order.invoice.balance, Decimal("20"))
+        self.assertFalse(order.invoice.payments.exists())
+
+    def test_pos_credit_limit_and_pay_now_full_payment_are_enforced(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=8,
+                              destination=self.front)
+        buyer = Client.objects.create(name="Limited Buyer", phone="123", credit_limit=15)
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "client": buyer.pk,
+            "payment_method": "Cash", "deposit": "0",
+            "line_0_item": self.item.pk, "line_0_qty": 2, "line_0_price": "10",
+        }
+        self.assertContains(self.client.post("/sales/new/", payload), "choose Sell on credit")
+        self.assertContains(self.client.post("/sales/new/", {
+            **payload, "sale_type": "credit", "credit_due_date": str(timezone.localdate()),
+        }), "Credit limit exceeded")
+        self.assertFalse(SalesOrder.objects.exists())
+        self.assertEqual(get_stock_quantity(self.item, self.front), 8)
+        accepted = self.client.post("/sales/new/", {
+            **payload, "sale_type": "credit", "credit_due_date": str(timezone.localdate()),
+            "deposit": "10",
+        })
+        self.assertEqual(accepted.status_code, 302)
+        self.assertEqual(SalesOrder.objects.get().invoice.balance, Decimal("10"))
+        rejected = self.client.post("/sales/new/", {
+            **payload, "submission_key": uuid.uuid4().hex, "sale_type": "credit",
+            "credit_due_date": str(timezone.localdate()), "line_0_qty": 1,
+        })
+        self.assertContains(rejected, "Credit limit exceeded")
+        self.assertEqual(SalesOrder.objects.count(), 1)
+
+    def test_sales_api_can_record_credit_terms(self):
+        self.front.is_default_store = True
+        self.front.save(update_fields=["is_default_store"])
+        buyer = Client.objects.create(name="API Credit Buyer", phone="123", credit_limit=50)
+        response = self.client.post(
+            "/api/sales-orders/",
+            data=json.dumps({
+                "client": buyer.pk,
+                "allow_no_stock_override": True,
+                "is_credit_sale": True,
+                "credit_due_date": str(timezone.localdate()),
+                "lines": [{"item": self.item.pk, "quantity": 1, "unit_price": "10.00"}],
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        order = SalesOrder.objects.get()
+        self.assertTrue(order.is_credit_sale)
+        self.assertEqual(order.payment_status, SalesOrder.PAYMENT_UNPAID)
+        self.assertEqual(order.invoice.balance, Decimal("10"))
 
     def test_each_site_has_its_own_front_store_and_quote_stock(self):
         east_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)

@@ -40,6 +40,7 @@
         <span class="badge {% if o.payment_status == 'Paid' %}badge-green{% else %}badge-yellow{% endif %}">
           {% trans o.payment_status %}
         </span>
+        {% if o.is_credit_sale %}<small>{% trans "Credit" %} - {{ o.credit_due_date|date:"d M Y" }}</small>{% endif %}
       </td>
       <td>{{ o.estimated_delivery_date|default:"—" }}</td>
       <td>{{ o.actual_delivery_date|default:"—" }}</td>

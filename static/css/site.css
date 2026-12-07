@@ -615,6 +615,14 @@ button:active { transform: translateY(1px); }
 .pos-checkout { position: sticky; top: 78px; }
 .pos-checkout-card { display: grid; gap: 12px; }
 .pos-money-fields { display: grid; gap: 10px; }
+.pos-sale-type { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
+.pos-sale-type legend { margin-bottom: 7px; }
+.pos-sale-type label { display: flex; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-weight: 700; }
+.pos-sale-type label:has(input:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
+.pos-credit-fields { padding: 11px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
+.pos-credit-fields[hidden] { display: none; }
+.pos-credit-fields input { width: 100%; margin-bottom: 5px; }
+.pos-credit-fields small { display: block; line-height: 1.4; }
 .pos-backorder {
   padding: 10px;
   border: 1px solid var(--line);

@@ -50,6 +50,7 @@
         <p><strong>{% trans "Status" %}:</strong> {% trans order.status %}</p>
         {% if order.estimated_delivery_date %}<p><strong>{% trans "Est. Delivery" %}:</strong> {{ order.estimated_delivery_date|date:"d M Y" }}</p>{% endif %}
         <p><strong>{% trans "Payment" %}:</strong> {% trans order.payment_status %}</p>
+        {% if order.is_credit_sale %}<p><strong>{% trans "Credit due date" %}:</strong> {{ order.credit_due_date|date:"d M Y" }}</p>{% endif %}
       </div>
     </div>
 
