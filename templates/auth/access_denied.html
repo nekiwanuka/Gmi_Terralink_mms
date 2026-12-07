@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load i18n %}
-{% block title %}{% trans "Access Denied" %} — GMI ERP{% endblock %}
+{% block title %}{% trans "Access Denied" %} — {{ profile.business_name|default:"Business Management System" }}{% endblock %}
 {% block content %}
 <div class="panel" style="max-width:500px;margin:60px auto;text-align:center">
   <h2 style="color:#b53b3b">&#128274; {% trans "Access Denied" %}</h2>

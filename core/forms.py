@@ -165,7 +165,15 @@ class PurchaseOrderForm(_StyledMixin, forms.ModelForm):
 class PurchaseOrderStatusForm(_StyledMixin, forms.ModelForm):
     class Meta:
         model = PurchaseOrder
-        fields = ["status", "bill_of_lading", "tracking_details"]
+        fields = ["status"]
+
+    def clean_status(self):
+        status = self.cleaned_data["status"]
+        if status == PurchaseOrder.STATUS_ARRIVED and not self.instance.received_at:
+            raise forms.ValidationError("Use Receive to mark an order Arrived and update stock.")
+        if self.instance.received_at and status != PurchaseOrder.STATUS_ARRIVED:
+            raise forms.ValidationError("A received order must remain Arrived.")
+        return status
 
 
 class ExpenseForm(_StyledMixin, forms.ModelForm):

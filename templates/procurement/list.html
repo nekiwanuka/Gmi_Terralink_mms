@@ -11,12 +11,14 @@
 
 <div style="margin-bottom:10px">
   <form method="get" class="inline-form">
+    <input type="search" name="q" value="{{ request.GET.q }}" placeholder="{% trans 'Search code, supplier or item' %}" aria-label="{% trans 'Search purchase orders' %}" />
     <select name="status" onchange="this.form.submit()">
       <option value="">{% trans "All Statuses" %}</option>
       {% for val, label in status_choices %}
         <option value="{{ val }}" {% if val == current_status %}selected{% endif %}>{% trans label %}</option>
       {% endfor %}
     </select>
+    <button type="submit" class="btn btn-secondary btn-sm">{% trans "Search" %}</button>
   </form>
 </div>
 

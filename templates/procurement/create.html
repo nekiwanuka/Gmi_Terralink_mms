@@ -15,8 +15,10 @@
     <div>
       <label class="form-label">{% trans "Expected Shipment Date" %}</label>
       {{ form.expected_shipment_date }}
+      {% if form.expected_shipment_date.errors %}<span class="form-error">{{ form.expected_shipment_date.errors }}</span>{% endif %}
     </div>
   </div>
+  {% if form.non_field_errors %}<div class="form-error">{{ form.non_field_errors }}</div>{% endif %}
   <div class="form-row">
     <div>
       <label class="form-label">{% trans "Bill of Lading" %}</label>
@@ -29,25 +31,36 @@
   </div>
 
   <h3 style="margin:14px 0 8px">{% trans "Order Lines" %}</h3>
+  <p class="muted">{% trans "Choose an existing item or select New item to enter a product that is not yet in the catalogue. New items have zero stock until the order is received." %}</p>
   <table class="lines-table" id="lines-table">
     <thead>
       <tr><th>#</th><th>{% trans "Item" %}</th><th>{% trans "Quantity" %}</th><th>{% trans "Unit Price" %} ({{ currency_code }})</th><th></th></tr>
     </thead>
     <tbody id="lines-body">
+      {% for row in line_rows %}
       <tr>
-        <td>1</td>
+        <td>{{ row.number }}</td>
         <td>
-          <select name="line_0_item" class="form-input">
+          <select name="line_{{ row.index }}_item" class="form-input po-item-choice" onchange="togglePoItemFields(this)" required>
             <option value="">— {% trans "select item" %} —</option>
             {% for item in items %}
-            <option value="{{ item.pk }}">{{ item.sku }} — {{ item.name }}</option>
+            <option value="{{ item.pk }}" {% if item.pk|stringformat:"s" == row.item_id %}selected{% endif %}>{{ item.sku }} — {{ item.name }}</option>
             {% endfor %}
+            <option value="new" {% if row.item_id == "new" %}selected{% endif %}>+ {% trans "New item (enter manually)" %}</option>
           </select>
+          <div class="po-new-item-fields" {% if row.item_id != "new" %}hidden{% endif %}>
+            <input name="line_{{ row.index }}_name" value="{{ row.name }}" maxlength="200" placeholder="{% trans 'Item name *' %}" aria-label="{% trans 'New item name' %}" {% if row.item_id != "new" %}disabled{% endif %} />
+            <input name="line_{{ row.index }}_sku" value="{{ row.sku }}" maxlength="80" placeholder="{% trans 'SKU (optional; auto-generated if blank)' %}" aria-label="{% trans 'New item SKU' %}" {% if row.item_id != "new" %}disabled{% endif %} />
+            <input name="line_{{ row.index }}_unit" value="{{ row.unit }}" maxlength="50" placeholder="{% trans 'Unit, e.g. Box or Piece *' %}" aria-label="{% trans 'New item unit' %}" {% if row.item_id != "new" %}disabled{% endif %} />
+            <input name="line_{{ row.index }}_category" value="{{ row.category }}" maxlength="100" placeholder="{% trans 'Category (optional)' %}" aria-label="{% trans 'New item category' %}" {% if row.item_id != "new" %}disabled{% endif %} />
+            <input name="line_{{ row.index }}_brand" value="{{ row.brand }}" maxlength="120" placeholder="{% trans 'Brand (optional)' %}" aria-label="{% trans 'New item brand' %}" {% if row.item_id != "new" %}disabled{% endif %} />
+          </div>
         </td>
-        <td><input type="number" name="line_0_qty" min="1" value="1" /></td>
-        <td><input type="number" name="line_0_price" step="0.01" min="0" value="0" /></td>
+        <td><input type="number" name="line_{{ row.index }}_qty" min="1" value="{{ row.qty }}" required /></td>
+        <td><input type="number" name="line_{{ row.index }}_price" step="0.01" min="0" value="{{ row.price }}" required /></td>
         <td><button type="button" class="btn btn-danger btn-sm" onclick="removeLine(this)">✕</button></td>
       </tr>
+      {% endfor %}
     </tbody>
   </table>
   <button type="button" id="add-line" class="btn btn-secondary btn-sm" onclick="addLine()">+ {% trans "Add Line" %}</button>
@@ -63,10 +76,10 @@
 <script>
 const items = [
   {% for item in items %}
-  { pk: {{ item.pk }}, label: "{{ item.sku }} — {{ item.name|escapejs }}" },
+  { pk: {{ item.pk }}, label: "{{ item.sku|escapejs }} — {{ item.name|escapejs }}" },
   {% endfor %}
 ];
-let lineCount = 1;
+let lineCount = {{ next_line_index }};
 
 function buildItemOptions(sel) {
   sel.innerHTML = '<option value="">— {% trans "select item" %} —</option>';
@@ -74,6 +87,20 @@ function buildItemOptions(sel) {
     const o = document.createElement('option');
     o.value = i.pk; o.textContent = i.label;
     sel.appendChild(o);
+  });
+  const newOption = document.createElement('option');
+  newOption.value = 'new';
+  newOption.textContent = '+ {% trans "New item (enter manually)" %}';
+  sel.appendChild(newOption);
+}
+
+function togglePoItemFields(sel) {
+  const fields = sel.closest('tr').querySelector('.po-new-item-fields');
+  const isNew = sel.value === 'new';
+  fields.hidden = !isNew;
+  fields.querySelectorAll('input').forEach(input => {
+    input.disabled = !isNew;
+    input.required = isNew && (input.name.endsWith('_name') || input.name.endsWith('_unit'));
   });
 }
 
@@ -83,9 +110,18 @@ function addLine() {
   const tr = document.createElement('tr');
   tr.innerHTML = `
     <td>${idx + 1}</td>
-    <td><select name="line_${idx}_item" class="form-input"></select></td>
-    <td><input type="number" name="line_${idx}_qty" min="1" value="1" /></td>
-    <td><input type="number" name="line_${idx}_price" step="0.01" min="0" value="0" /></td>
+    <td>
+      <select name="line_${idx}_item" class="form-input po-item-choice" onchange="togglePoItemFields(this)" required></select>
+      <div class="po-new-item-fields" hidden>
+        <input name="line_${idx}_name" maxlength="200" placeholder="{% trans 'Item name *' %}" aria-label="{% trans 'New item name' %}" disabled />
+        <input name="line_${idx}_sku" maxlength="80" placeholder="{% trans 'SKU (optional; auto-generated if blank)' %}" aria-label="{% trans 'New item SKU' %}" disabled />
+        <input name="line_${idx}_unit" maxlength="50" placeholder="{% trans 'Unit, e.g. Box or Piece *' %}" aria-label="{% trans 'New item unit' %}" disabled />
+        <input name="line_${idx}_category" maxlength="100" placeholder="{% trans 'Category (optional)' %}" aria-label="{% trans 'New item category' %}" disabled />
+        <input name="line_${idx}_brand" maxlength="120" placeholder="{% trans 'Brand (optional)' %}" aria-label="{% trans 'New item brand' %}" disabled />
+      </div>
+    </td>
+    <td><input type="number" name="line_${idx}_qty" min="1" value="1" required /></td>
+    <td><input type="number" name="line_${idx}_price" step="0.01" min="0" value="0" required /></td>
     <td><button type="button" class="btn btn-danger btn-sm" onclick="removeLine(this)">✕</button></td>
   `;
   tbody.appendChild(tr);
@@ -96,5 +132,7 @@ function removeLine(btn) {
   const tr = btn.closest('tr');
   if (document.querySelectorAll('#lines-body tr').length > 1) tr.remove();
 }
+
+document.querySelectorAll('.po-item-choice').forEach(togglePoItemFields);
 </script>
 {% endblock %}

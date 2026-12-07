@@ -1,0 +1,68 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Reset system</div>{% endblock %}
+{% block content_title %}{% endblock %}
+{% block content %}
+<div class="reset-page">
+  <div class="reset-page-heading">
+    <div><span class="admin-eyebrow">SYSTEM MAINTENANCE</span><h1>Reset business data</h1></div>
+    <a href="{% url 'admin:core_systemresetaudit_changelist' %}">View full audit history &rarr;</a>
+  </div>
+  <div class="reset-layout">
+    <section class="reset-panel">
+      <div class="reset-warning">
+        <strong>Permanent deletion</strong>
+        <p>Inventory, stock movements, sales, purchases, quotations, payments, locations, contacts, payroll, notices, and non-admin users will be removed. Admin accounts, business settings, and prior reset audit summaries will remain. Back up the database first.</p>
+      </div>
+      {% if state %}
+        <ol class="reset-steps" aria-label="Reset progress">
+          <li class="{% if step >= 1 %}active{% endif %}">Password 1</li>
+          <li class="{% if step >= 2 %}active{% endif %}">Password 2</li>
+          <li class="{% if step >= 3 %}active{% endif %}">Password 3</li>
+          <li class="{% if step >= 4 %}active{% endif %}">Type RESET</li>
+        </ol>
+        <div class="reset-dialog-overlay"><div class="reset-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-dialog-title">
+          <span class="admin-eyebrow">STEP {{ step }} OF 4</span>
+          <h2 id="reset-dialog-title">{% if step == 4 %}Final confirmation{% else %}Confirm your admin password{% endif %}</h2>
+          <p>{% if step == 4 %}This final step will delete the business records shown in the preview. A summary will be retained in the reset audit trail.{% else %}Enter your current admin password to continue. Passwords are not saved in the audit trail.{% endif %}</p>
+          <form method="post" autocomplete="off">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="{% if step == 4 %}confirm{% else %}verify{% endif %}">
+            <input type="hidden" name="step" value="{{ step }}">
+            {% for field in form %}
+              <div class="reset-field">{{ field.label_tag }} {{ field }} {{ field.errors }}</div>
+            {% endfor %}
+            <button type="submit" class="reset-action {% if step == 4 %}reset-action-danger{% endif %}">{% if step == 4 %}Permanently reset business data{% else %}Continue to step {{ step|add:1 }}{% endif %}</button>
+          </form>
+          <form method="post" class="reset-cancel-form">
+            {% csrf_token %}<input type="hidden" name="action" value="cancel">
+            <button type="submit">Cancel reset</button>
+          </form>
+        </div></div>
+      {% else %}
+        <h2>Ready to begin?</h2>
+        <p>Four separate confirmation screens follow: your current password three times, then the word RESET. You can cancel before the final step.</p>
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="start"><button type="submit" class="reset-action reset-action-danger">Reset system</button></form>
+      {% endif %}
+    </section>
+    <aside class="reset-side">
+      <section class="reset-panel">
+        <h2>Current data preview</h2>
+        <p class="muted">A count summary is recorded immediately before deletion.</p>
+        <dl class="reset-summary">
+          <div><dt>Inventory items</dt><dd>{{ preview.records.InventoryItem }}</dd></div>
+          <div><dt>Stock units</dt><dd>{{ preview.stock_units }}</dd></div>
+          <div><dt>Purchase orders</dt><dd>{{ preview.records.PurchaseOrder }}</dd></div>
+          <div><dt>Sales orders</dt><dd>{{ preview.records.SalesOrder }}</dd></div>
+          <div><dt>Non-admin users</dt><dd>{{ preview.non_admin_users }}</dd></div>
+        </dl>
+      </section>
+      <section class="reset-panel">
+        <h2>Recent reset history</h2>
+        {% for audit in recent_resets %}
+          <div class="reset-history-row"><strong>{{ audit.performed_at|date:"d M Y, H:i" }}</strong><span>{{ audit.actor_username }} &middot; {{ audit.summary.records.InventoryItem }} items &middot; {{ audit.summary.stock_units }} units</span></div>
+        {% empty %}<p class="muted">No previous resets.</p>{% endfor %}
+      </section>
+    </aside>
+  </div>
+</div>
+{% endblock %}

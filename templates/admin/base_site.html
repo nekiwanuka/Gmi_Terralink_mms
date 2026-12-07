@@ -1,19 +1,19 @@
 {% extends "admin/base.html" %}
 {% load static i18n %}
 
-{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {% trans "GMI Inventory Admin" %}{% endblock %}
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | DEVTOWN TECHNOLOGIES{% endblock %}
 
 {% block extrastyle %}
 {{ block.super }}
-<link rel="stylesheet" href="{% static 'css/admin.css' %}">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=admin-4">
 {% endblock %}
 
 {% block branding %}
 <div class="gmi-admin-brand">
-  <div class="gmi-admin-mark">GI</div>
+  <div class="gmi-admin-mark">DT</div>
   <div>
-    <h1 id="site-name"><a href="{% url 'admin:index' %}">{% trans "GMI Inventory Admin" %}</a></h1>
-    <p>{% trans "Warehouse, store front, sales and stock control" %}</p>
+    <h1 id="site-name"><a href="{% url 'admin:index' %}">DEVTOWN TECHNOLOGIES</a></h1>
+    <p>{% trans "System administration" %} &middot; {{ profile.business_name|default:"Business workspace" }}</p>
   </div>
 </div>
 {% endblock %}

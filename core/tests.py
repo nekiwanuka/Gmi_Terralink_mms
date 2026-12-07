@@ -2,12 +2,13 @@ from decimal import Decimal
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
 from .access import set_user_role_permissions, user_effective_roles
-from .forms import InventoryItemForm
+from .forms import InventoryItemForm, PurchaseOrderStatusForm
 from .models import (
     Brand,
     BusinessLocation,
@@ -26,6 +27,7 @@ from .models import (
     StockRequest,
     Quotation,
     Supplier,
+    SystemResetAudit,
     UserProfile,
     classify_transfer,
     create_payment_and_receipt,
@@ -35,6 +37,7 @@ from .models import (
     get_location_stock_quantity,
     get_stock_quantity,
     record_stock_movement,
+    receive_purchase_order,
     split_purchase_order_line,
     update_purchase_order_split_quantity,
 )
@@ -96,7 +99,7 @@ class ThemeColorSettingsTests(TestCase):
         login_page = self.client.get("/login/")
         self.assertContains(login_page, "Citi Scape Supplies", count=3)
         self.assertContains(login_page, "--brand-color: #265dc9")
-        self.assertContains(login_page, "/static/css/site.css?v=site-4")
+        self.assertContains(login_page, "/static/css/site.css?v=site-6")
         self.assertContains(login_page, "Kampala Central")
         self.assertContains(login_page, "+256700000001")
         self.assertContains(login_page, "hello@citiscape.example")
@@ -886,6 +889,163 @@ class PurchaseOrderSplitTests(TestCase):
                 quantity=12,
             )
 
+    def test_receipt_cannot_post_twice_or_over_receive(self):
+        area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        site = Site.objects.create(name="Central", code="CEN", location=area)
+        warehouse = Location.objects.create(
+            name="Central Warehouse", code="KAM-CEN-W01", kind=Location.KIND_WAREHOUSE,
+            site=site, geographic_location=area,
+        )
+        update = {
+            "line": self.line, "received_quantity": 12,
+            "damaged_quantity": 1, "missing_quantity": 1,
+        }
+        with self.assertRaises(ValidationError):
+            receive_purchase_order(
+                self.po, [{**update, "received_quantity": 13}], warehouse
+            )
+        self.assertEqual(get_stock_quantity(self.item, warehouse), 0)
+        receive_purchase_order(self.po, [update], warehouse)
+        self.assertEqual(get_stock_quantity(self.item, warehouse), 10)
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, PurchaseOrder.STATUS_ARRIVED)
+        with self.assertRaises(ValidationError):
+            receive_purchase_order(self.po, [update], warehouse)
+        self.assertEqual(get_stock_quantity(self.item, warehouse), 10)
+        self.assertEqual(StockMovement.objects.filter(reference=self.po.code).count(), 1)
+
+    def test_arrived_status_requires_receipt(self):
+        form = PurchaseOrderStatusForm(
+            data={"status": PurchaseOrder.STATUS_ARRIVED}, instance=self.po,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("Use Receive", str(form.errors))
+
+    def test_status_update_does_not_erase_tracking_details(self):
+        self.po.bill_of_lading = "BOL-123"
+        self.po.tracking_details = "On route"
+        self.po.save(update_fields=["bill_of_lading", "tracking_details"])
+        form = PurchaseOrderStatusForm(
+            data={"status": PurchaseOrder.STATUS_SHIPPED}, instance=self.po,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.bill_of_lading, "BOL-123")
+        self.assertEqual(self.po.tracking_details, "On route")
+
+    def test_create_form_accepts_line_after_first_row_removed(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        response = self.client.post("/procurement/new/", {
+            "supplier": self.main_supplier.pk,
+            "expected_shipment_date": timezone.localdate().isoformat(),
+            "line_1_item": self.item.pk, "line_1_qty": "4", "line_1_price": "9.50",
+        })
+        self.assertRedirects(response, "/procurement/")
+        created = PurchaseOrder.objects.exclude(pk=self.po.pk).get()
+        self.assertEqual(created.lines.get().quantity, 4)
+
+    def test_create_rejects_invalid_rows_instead_of_silently_skipping(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        response = self.client.post("/procurement/new/", {
+            "supplier": self.main_supplier.pk,
+            "expected_shipment_date": timezone.localdate().isoformat(),
+            "line_0_item": self.item.pk, "line_0_qty": "-3", "line_0_price": "9.50",
+        }, follow=True)
+        self.assertContains(response, "positive quantity")
+        self.assertEqual(PurchaseOrder.objects.count(), 1)
+        self.assertContains(response, 'value="-3"')
+
+    def test_purchase_order_can_add_manual_item_without_stocking_it(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        response = self.client.post("/procurement/new/", {
+            "supplier": self.main_supplier.pk,
+            "expected_shipment_date": timezone.localdate().isoformat(),
+            "line_0_item": "new", "line_0_name": "Manual Socket",
+            "line_0_sku": "", "line_0_unit": "Box",
+            "line_0_category": "Electrical", "line_0_brand": "Test Brand",
+            "line_0_qty": "12", "line_0_price": "25000.00",
+        })
+        self.assertRedirects(response, "/procurement/")
+        created = PurchaseOrder.objects.exclude(pk=self.po.pk).get()
+        line = created.lines.select_related("item").get()
+        item = line.item
+        self.assertEqual(line.quantity, 12)
+        self.assertEqual(item.name, "Manual Socket")
+        self.assertTrue(item.sku.startswith("PO-"))
+        self.assertEqual(item.unit, "Box")
+        self.assertEqual(item.category_ref.name, "Electrical")
+        self.assertEqual(item.brand.name, "Test Brand")
+        self.assertEqual(item.supplier, self.main_supplier)
+        self.assertEqual(item.stock_on_hand, 0)
+        self.assertFalse(StockMovement.objects.filter(item=item).exists())
+        area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        site = Site.objects.create(name="Central", code="CEN", location=area)
+        warehouse = Location.objects.create(
+            name="Central Warehouse", code="KAM-CEN-W01", kind=Location.KIND_WAREHOUSE,
+            site=site, geographic_location=area,
+        )
+        receive_purchase_order(created, [{
+            "line": line, "received_quantity": 12,
+            "damaged_quantity": 0, "missing_quantity": 0,
+        }], warehouse)
+        item.refresh_from_db()
+        self.assertEqual(item.stock_on_hand, 12)
+        self.assertEqual(get_stock_quantity(item, warehouse), 12)
+
+    def test_purchase_order_can_mix_existing_and_manual_items(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        response = self.client.post("/procurement/new/", {
+            "supplier": self.main_supplier.pk,
+            "expected_shipment_date": timezone.localdate().isoformat(),
+            "line_0_item": str(self.item.pk), "line_0_qty": "2", "line_0_price": "10.00",
+            "line_1_item": "new", "line_1_name": "New Drill",
+            "line_1_sku": "DRILL-NEW", "line_1_unit": "Piece",
+            "line_1_qty": "3", "line_1_price": "50.00",
+        })
+        self.assertRedirects(response, "/procurement/")
+        created = PurchaseOrder.objects.exclude(pk=self.po.pk).get()
+        self.assertEqual(set(created.lines.values_list("item__sku", flat=True)),
+                         {self.item.sku, "DRILL-NEW"})
+        self.assertEqual(InventoryItem.objects.get(sku="DRILL-NEW").stock_on_hand, 0)
+
+    def test_manual_item_requires_details_and_rejects_catalogue_duplicates(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        base = {
+            "supplier": self.main_supplier.pk,
+            "expected_shipment_date": timezone.localdate().isoformat(),
+            "line_0_item": "new", "line_0_qty": "2", "line_0_price": "10.00",
+            "line_0_unit": "Piece",
+        }
+        missing = self.client.post("/procurement/new/", base)
+        self.assertContains(missing, "new item name and unit")
+        duplicate = self.client.post("/procurement/new/", {
+            **base, "line_0_name": "Chair", "line_0_sku": "NEW-CHAIR",
+        })
+        self.assertContains(duplicate, "already exists")
+        duplicate_sku = self.client.post("/procurement/new/", {
+            **base, "line_0_name": "Different Chair", "line_0_sku": "chair-001",
+        })
+        self.assertContains(duplicate_sku, "already exists")
+        self.assertEqual(PurchaseOrder.objects.count(), 1)
+        self.assertEqual(InventoryItem.objects.count(), 1)
+
+    def test_admin_purchase_order_is_review_only_for_stock_critical_fields(self):
+        user = get_user_model().objects.create_superuser(username="po-admin", password="secret")
+        self.client.force_login(user)
+        admin_index = self.client.get("/admin/")
+        self.assertContains(admin_index, "DEVTOWN TECHNOLOGIES")
+        self.assertContains(admin_index, "Purchase orders")
+        response = self.client.get(f"/admin/core/purchaseorder/{self.po.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'name="status"')
+        self.assertNotContains(response, 'name="lines-0-quantity"')
+
 
 class UserPermissionManagementTests(TestCase):
     def setUp(self):
@@ -1095,3 +1255,134 @@ class UserPermissionManagementTests(TestCase):
         self.client.force_login(self.superuser)
         admin_page = self.client.get("/settings/")
         self.assertEqual(len(admin_page.context["users"]), 5)
+
+
+class AdminSystemResetTests(TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.admin_user = self.User.objects.create_superuser(
+            username="reset-admin", password="admin-secret"
+        )
+        self.other_admin = self.User.objects.create_superuser(
+            username="other-admin", password="other-secret"
+        )
+        self.owner = self.User.objects.create_user(username="owner-user", password="owner-secret")
+        self.owner.profile.role = UserProfile.ROLE_OWNER
+        self.owner.profile.save(update_fields=["role"])
+        self.profile = BusinessProfile.objects.create(
+            business_name="Keep My Business", theme_color="#123456"
+        )
+        self.supplier = Supplier.objects.create(
+            name="Reset Supplier", country="Uganda", contact_person="Contact", payment_terms="Cash"
+        )
+        self.area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        self.site = Site.objects.create(name="Central", code="CEN", location=self.area)
+        self.warehouse = Location.objects.create(
+            name="Warehouse", code="KAM-CEN-W01", kind=Location.KIND_WAREHOUSE,
+            site=self.site, geographic_location=self.area,
+        )
+        self.item = InventoryItem.objects.create(
+            sku="RESET-001", name="Reset item", category="Tools", unit="Piece",
+            supplier=self.supplier,
+        )
+        record_stock_movement(
+            kind=StockMovement.KIND_PURCHASE, item=self.item, quantity=10,
+            destination=self.warehouse, user=self.admin_user,
+        )
+
+    def start_reset(self):
+        return self.client.post("/admin/reset-system/", {"action": "start"})
+
+    def verify_step(self, step, password="admin-secret"):
+        return self.client.post(
+            "/admin/reset-system/",
+            {"action": "verify", "step": str(step), "password": password},
+        )
+
+    def complete_reset(self):
+        self.start_reset()
+        for step in (1, 2, 3):
+            self.assertRedirects(self.verify_step(step), "/admin/reset-system/")
+        return self.client.post(
+            "/admin/reset-system/",
+            {"action": "confirm", "step": "4", "confirmation": "RESET"},
+        )
+
+    def test_admin_index_links_to_reset_and_get_does_not_delete(self):
+        self.client.force_login(self.admin_user)
+        dashboard = self.client.get("/admin/")
+        self.assertContains(dashboard, "/admin/reset-system/")
+        self.assertContains(dashboard, "Control center")
+        self.assertContains(dashboard, "Payments overview")
+        self.assertContains(dashboard, "Recent sales orders")
+        self.assertContains(dashboard, "1 supplier")
+        self.assertContains(self.client.get("/admin/reset-system/"), "Reset system")
+        self.assertContains(self.client.get("/admin/"), "System reset audits")
+        self.assertTrue(InventoryItem.objects.filter(pk=self.item.pk).exists())
+
+    def test_owner_cannot_access_reset_even_with_staff_flag(self):
+        self.owner.is_staff = True
+        self.owner.save(update_fields=["is_staff"])
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get("/admin/reset-system/").status_code, 403)
+        self.assertEqual(self.start_reset().status_code, 403)
+        self.assertTrue(InventoryItem.objects.filter(pk=self.item.pk).exists())
+
+    def test_passwords_and_confirmation_must_be_sequential(self):
+        self.client.force_login(self.admin_user)
+        self.start_reset()
+        self.assertContains(self.client.get("/admin/reset-system/"), "STEP 1 OF 4")
+        self.assertRedirects(self.verify_step(2), "/admin/reset-system/")
+        self.assertEqual(self.client.session["admin_system_reset"]["step"], 1)
+        self.assertContains(self.verify_step(1, "wrong"), "Incorrect admin password")
+        self.assertEqual(self.client.session["admin_system_reset"]["step"], 1)
+        for step in (1, 2, 3):
+            self.verify_step(step)
+            self.assertEqual(self.client.session["admin_system_reset"]["step"], step + 1)
+        self.assertContains(self.client.get("/admin/reset-system/"), "Type RESET")
+        self.assertContains(
+            self.client.post("/admin/reset-system/", {
+                "action": "confirm", "step": "4", "confirmation": "not reset",
+            }), "Type RESET to confirm",
+        )
+        self.assertTrue(InventoryItem.objects.filter(pk=self.item.pk).exists())
+        self.assertEqual(SystemResetAudit.objects.count(), 0)
+
+    def test_three_wrong_passwords_cancel_flow(self):
+        self.client.force_login(self.admin_user)
+        self.start_reset()
+        for _ in range(3):
+            self.verify_step(1, "wrong")
+        self.assertNotIn("admin_system_reset", self.client.session)
+        self.assertTrue(InventoryItem.objects.filter(pk=self.item.pk).exists())
+
+    def test_confirmed_reset_clears_business_data_but_preserves_admins_and_settings(self):
+        self.client.force_login(self.admin_user)
+        response = self.complete_reset()
+        self.assertRedirects(response, "/admin/")
+        self.assertFalse(self.User.objects.filter(pk=self.owner.pk).exists())
+        for admin_user in (self.admin_user, self.other_admin):
+            self.assertTrue(self.User.objects.filter(pk=admin_user.pk, is_superuser=True).exists())
+            self.assertTrue(UserProfile.objects.filter(user_id=admin_user.pk).exists())
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.business_name, "Keep My Business")
+        self.assertEqual(self.profile.theme_color, "#123456")
+        for model in apps.get_app_config("core").get_models():
+            if model not in (BusinessProfile, UserProfile, SystemResetAudit):
+                self.assertEqual(model.objects.count(), 0, model.__name__)
+        audit = SystemResetAudit.objects.get()
+        self.assertEqual(audit.actor_username, "reset-admin")
+        self.assertEqual(audit.summary["records"]["InventoryItem"], 1)
+        self.assertEqual(audit.summary["stock_units"], 10)
+        self.assertEqual(audit.summary["non_admin_users"], 1)
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
+
+    def test_each_reset_keeps_its_own_pre_reset_summary(self):
+        self.client.force_login(self.admin_user)
+        self.complete_reset()
+        self.complete_reset()
+        audits = list(SystemResetAudit.objects.order_by("performed_at"))
+        self.assertEqual(len(audits), 2)
+        self.assertEqual(audits[0].summary["records"]["InventoryItem"], 1)
+        self.assertEqual(audits[1].summary["records"]["InventoryItem"], 0)
+        self.assertEqual(audits[1].summary["stock_units"], 0)

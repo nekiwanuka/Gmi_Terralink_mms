@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
@@ -306,6 +307,69 @@ def _parse_lines(post_data):
             except (ValueError, Exception):
                 pass
         i += 1
+    return lines
+
+
+def _parse_purchase_order_lines(post_data):
+    """Validate all submitted PO rows, including rows after a removed first row."""
+    indices = sorted({int(match.group(1)) for key in post_data for match in
+                      [re.fullmatch(r"line_(\d+)_item", key)] if match})
+    if not indices:
+        raise ValidationError("Add at least one item line.")
+    lines = []
+    seen_items = set()
+    seen_names = set()
+    seen_skus = set()
+    for index in indices:
+        item_id = post_data.get(f"line_{index}_item", "").strip()
+        qty_text = post_data.get(f"line_{index}_qty", "").strip()
+        price_text = post_data.get(f"line_{index}_price", "").strip()
+        if not item_id and not qty_text and not price_text:
+            continue
+        try:
+            quantity = int(qty_text)
+            unit_price = Decimal(price_text)
+        except (ValueError, ArithmeticError) as exc:
+            raise ValidationError(f"Line {index + 1} needs an item, whole-number quantity and price.") from exc
+        if quantity <= 0 or not unit_price.is_finite() or unit_price < 0:
+            raise ValidationError(f"Line {index + 1} needs a positive quantity and non-negative price.")
+        DecimalValidator(14, 2)(unit_price)
+        if item_id == "new":
+            name = post_data.get(f"line_{index}_name", "").strip()
+            sku = post_data.get(f"line_{index}_sku", "").strip()
+            unit = post_data.get(f"line_{index}_unit", "").strip()
+            category = post_data.get(f"line_{index}_category", "").strip() or "Uncategorized"
+            brand = post_data.get(f"line_{index}_brand", "").strip()
+            if not name or not unit:
+                raise ValidationError(f"Line {index + 1} needs a new item name and unit of measure.")
+            if (len(name) > 200 or len(sku) > 80 or len(unit) > 50
+                    or len(category) > 100 or len(brand) > 120):
+                raise ValidationError(f"Line {index + 1} has an item detail that is too long.")
+            if name.casefold() in seen_names or InventoryItem.objects.filter(name__iexact=name).exists():
+                raise ValidationError(f"Item '{name}' already exists; select it from the list.")
+            if sku and (sku.casefold() in seen_skus or InventoryItem.objects.filter(sku__iexact=sku).exists()):
+                raise ValidationError(f"SKU '{sku}' already exists; select the existing item or use another SKU.")
+            seen_names.add(name.casefold())
+            if sku:
+                seen_skus.add(sku.casefold())
+            lines.append({
+                "new_item": {"name": name, "sku": sku, "unit": unit,
+                             "category": category, "brand": brand},
+                "quantity": quantity, "unit_price": unit_price,
+            })
+        else:
+            try:
+                item_pk = int(item_id)
+            except ValueError as exc:
+                raise ValidationError(f"Line {index + 1} has an invalid item.") from exc
+            if not InventoryItem.objects.filter(pk=item_pk).exists():
+                raise ValidationError(f"Line {index + 1} has an invalid item.")
+            if item_pk in seen_items:
+                raise ValidationError("Add each item only once per purchase order.")
+            seen_items.add(item_pk)
+            lines.append({"item_id": item_pk, "quantity": quantity, "unit_price": unit_price})
+    if not lines:
+        raise ValidationError("Add at least one item line.")
     return lines
 
 
@@ -809,24 +873,66 @@ def procurement_create(request):
     items = InventoryItem.objects.all().order_by("name")
     form = PurchaseOrderForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        lines = _parse_lines(request.POST)
-        if not lines:
-            messages.error(request, "Add at least one item line.")
+        try:
+            lines = _parse_purchase_order_lines(request.POST)
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
         else:
-            with transaction.atomic():
-                po = form.save(commit=False)
-                po.code = generate_code("PO")
-                po.save()
-                for ln in lines:
-                    PurchaseOrderLine.objects.create(
-                        purchase_order=po,
-                        item_id=ln["item_id"],
-                        quantity=ln["quantity"],
-                        unit_price=ln["unit_price"],
-                    )
-            messages.success(request, f"Purchase order {po.code} created.")
-            return redirect("procurement_list")
-    return render(request, "procurement/create.html", {"form": form, "items": items})
+            try:
+                with transaction.atomic():
+                    po = form.save(commit=False)
+                    po.code = generate_code("PO")
+                    po.save()
+                    for ln in lines:
+                        item_id = ln.get("item_id")
+                        if "new_item" in ln:
+                            details = ln["new_item"]
+                            category = Category.objects.filter(
+                                name__iexact=details["category"], parent__isnull=True,
+                            ).first() or Category.objects.create(name=details["category"])
+                            brand = None
+                            if details["brand"]:
+                                brand = Brand.objects.filter(name__iexact=details["brand"]).first()
+                                brand = brand or Brand.objects.create(name=details["brand"])
+                            item = InventoryItem.objects.create(
+                                name=details["name"],
+                                sku=details["sku"] or f"PO-{uuid.uuid4().hex[:12].upper()}",
+                                unit=details["unit"], category=category.name,
+                                category_ref=category, brand=brand, supplier=po.supplier,
+                                unit_cost=ln["unit_price"],
+                            )
+                            item_id = item.pk
+                        PurchaseOrderLine.objects.create(
+                            purchase_order=po,
+                            item_id=item_id,
+                            quantity=ln["quantity"],
+                            unit_price=ln["unit_price"],
+                        )
+            except IntegrityError:
+                messages.error(request, "An item SKU or purchase-order code was already used. Check the details and retry.")
+            else:
+                messages.success(request, f"Purchase order {po.code} created.")
+                return redirect("procurement_list")
+    indices = sorted({int(match.group(1)) for key in request.POST for match in
+                      [re.fullmatch(r"line_(\d+)_item", key)] if match}) if request.method == "POST" else [0]
+    line_rows = [
+        {
+            "index": index, "number": index + 1,
+            "item_id": request.POST.get(f"line_{index}_item", ""),
+            "qty": request.POST.get(f"line_{index}_qty", "1"),
+            "price": request.POST.get(f"line_{index}_price", "0"),
+            "name": request.POST.get(f"line_{index}_name", ""),
+            "sku": request.POST.get(f"line_{index}_sku", ""),
+            "unit": request.POST.get(f"line_{index}_unit", ""),
+            "category": request.POST.get(f"line_{index}_category", ""),
+            "brand": request.POST.get(f"line_{index}_brand", ""),
+        }
+        for index in indices
+    ] or [{"index": 0, "number": 1, "item_id": "", "qty": "1", "price": "0"}]
+    return render(request, "procurement/create.html", {
+        "form": form, "items": items, "line_rows": line_rows,
+        "next_line_index": max(indices, default=0) + 1,
+    })
 
 
 @role_required("Owner", "Procurement", "Warehouse")
@@ -837,6 +943,10 @@ def procurement_update_status(request, pk):
         if form.is_valid():
             form.save()
             messages.success(request, f"{po.code} updated.")
+        else:
+            messages.error(request, "; ".join(
+                str(error) for errors in form.errors.values() for error in errors
+            ))
     return redirect("procurement_list")
 
 
@@ -909,7 +1019,7 @@ def warehouse_receive(request, pk):
             receive_purchase_order(po, line_updates, destination_warehouse=warehouse)
             messages.success(request, f"PO {po.code} received. Inventory updated.")
             return redirect("procurement_list")
-        except Exception as e:
+        except (ValidationError, ValueError, TypeError) as e:
             messages.error(request, str(e))
     return render(
         request,

@@ -1,0 +1,87 @@
+{% extends "admin/index.html" %}
+{% load admin_dashboard %}
+{% block coltype %}colM{% endblock %}
+{% block content_title %}{% endblock %}
+{% block sidebar %}{% endblock %}
+{% block content %}
+{% admin_dashboard_data as dashboard %}
+<div class="admin-command-center">
+  <aside class="admin-rail" aria-label="Administration sections">
+    <div class="admin-rail-title">{% if profile_logo_url %}<img class="admin-rail-logo" src="{{ profile_logo_url }}" alt="{{ profile.business_name }} logo">{% else %}<span class="admin-rail-emblem">DT</span>{% endif %}<strong>{{ profile.business_name|default:"Business workspace" }}<br><small>ADMINISTRATION</small></strong></div>
+    <a class="admin-rail-active" href="{% url 'admin:index' %}">▦ <span>Admin home</span></a>
+    <p>OPERATIONS</p>
+    <a href="{% url 'admin:core_inventoryitem_changelist' %}">▧ <span>Inventory items</span></a>
+    <a href="{% url 'admin:core_location_changelist' %}">⌂ <span>Warehouses &amp; stores</span></a>
+    <a href="{% url 'admin:core_stockrequest_changelist' %}">⇄ <span>Stock requests</span></a>
+    <p>SALES &amp; PROCUREMENT</p>
+    <a href="{% url 'admin:core_salesorder_changelist' %}">▤ <span>Sales orders</span></a>
+    <a href="{% url 'admin:core_purchaseorder_changelist' %}">▥ <span>Purchase orders</span></a>
+    <a href="{% url 'admin:core_client_changelist' %}">♙ <span>Clients</span></a>
+    <a href="{% url 'admin:core_supplier_changelist' %}">♧ <span>Suppliers</span></a>
+    <p>SYSTEM &amp; ADMIN</p>
+    <a href="{% url 'admin:auth_user_changelist' %}">♙ <span>Users</span></a>
+    <a href="{% url 'admin:core_businessprofile_changelist' %}">⚙ <span>Business settings</span></a>
+    <a href="{% url 'admin:core_systemresetaudit_changelist' %}">◷ <span>Reset history</span></a>
+    <a href="{% url 'admin_reset_system' %}" class="admin-rail-danger">⚠ <span>Reset system</span></a>
+    <div class="admin-rail-footer">System administration<br><small>Powered by Devtown Technologies</small></div>
+  </aside>
+
+  <div class="admin-center-main">
+    <div class="admin-center-heading">
+      <div><span class="admin-eyebrow">ADMINISTRATION / OVERVIEW</span><h1>Control center</h1><p>Live operational snapshot for {{ profile.business_name|default:"your business" }}.</p></div>
+      <a class="admin-center-site" href="/">View business dashboard ↗</a>
+    </div>
+
+    <section class="admin-kpis" aria-label="Business totals">
+      <a class="admin-kpi" href="{% url 'admin:core_inventoryitem_changelist' %}"><span class="admin-kpi-icon blue">▧</span><span>Inventory items<strong>{{ dashboard.inventory_items }}</strong><small>{{ dashboard.stock_units }} units on hand</small></span></a>
+      <a class="admin-kpi" href="{% url 'admin:core_client_changelist' %}"><span class="admin-kpi-icon violet">♙</span><span>Clients<strong>{{ dashboard.clients }}</strong><small>{{ dashboard.suppliers }} supplier{{ dashboard.suppliers|pluralize }}</small></span></a>
+      <a class="admin-kpi" href="{% url 'admin:core_salesorder_changelist' %}"><span class="admin-kpi-icon cyan">▤</span><span>Sales orders<strong>{{ dashboard.sales_orders }}</strong><small>Recorded orders</small></span></a>
+      <a class="admin-kpi" href="{% url 'admin:core_payment_changelist' %}"><span class="admin-kpi-icon amber">◉</span><span>Payments received<strong>{{ dashboard.currency }} {{ dashboard.payments_total|floatformat:0 }}</strong><small>Excludes refunded payments</small></span></a>
+    </section>
+
+    <div class="admin-center-grid">
+      <section class="admin-widget admin-widget-chart">
+        <div class="admin-widget-head"><div><h2>Payments overview</h2><p>Last seven days · {{ dashboard.currency }} {{ dashboard.week_total|floatformat:0 }} received</p></div><span class="admin-widget-pill">7 days</span></div>
+        <div class="admin-chart" role="img" aria-label="Daily payments received over the past seven days">
+          {% for day in dashboard.chart %}<div class="admin-chart-column" title="{{ day.date }}: {{ dashboard.currency }} {{ day.amount|floatformat:0 }}"><div class="admin-chart-track"><span style="height: {{ day.height }}%"></span></div><small>{{ day.label }}</small></div>{% endfor %}
+        </div>
+      </section>
+      <section class="admin-widget admin-widget-snapshot">
+        <div class="admin-widget-head"><div><h2>Operations snapshot</h2><p>Current structure and workload</p></div></div>
+        <div class="admin-snapshot-list">
+          <a href="{% url 'admin:core_purchaseorder_changelist' %}"><span>Pending purchase orders</span><strong>{{ dashboard.pending_orders }}</strong></a>
+          <a href="{% url 'admin:core_stockrequest_changelist' %}"><span>Stock requests</span><strong>{{ dashboard.stock_requests }}</strong></a>
+          <a href="{% url 'admin:core_location_changelist' %}"><span>Warehouses</span><strong>{{ dashboard.warehouses }}</strong></a>
+          <a href="{% url 'admin:core_location_changelist' %}"><span>Front stores</span><strong>{{ dashboard.front_stores }}</strong></a>
+        </div>
+      </section>
+      <section class="admin-widget admin-widget-actions">
+        <div class="admin-widget-head"><div><h2>Recent admin actions</h2><p>Changes made through Django admin</p></div></div>
+        <div class="admin-action-list">
+          {% for action in dashboard.recent_actions %}<div><span class="admin-action-dot {% if action.is_deletion %}red{% elif action.is_addition %}green{% endif %}">{% if action.is_deletion %}−{% elif action.is_addition %}+{% else %}✎{% endif %}</span><span><strong>{{ action.object_repr }}</strong><small>{{ action.user.get_username }} · {{ action.action_time|timesince }} ago</small></span></div>{% empty %}<p class="admin-empty">No admin actions yet.</p>{% endfor %}
+        </div>
+      </section>
+    </div>
+
+    <div class="admin-center-grid admin-center-grid-lower">
+      <section class="admin-widget admin-widget-sales">
+        <div class="admin-widget-head"><div><h2>Recent sales orders</h2><p>Latest recorded sales</p></div><a href="{% url 'admin:core_salesorder_changelist' %}">View all →</a></div>
+        <div class="admin-table-wrap"><table class="admin-center-table"><thead><tr><th>Order</th><th>Client</th><th>Status</th><th>Date</th></tr></thead><tbody>{% for sale in dashboard.recent_sales %}<tr><td><a href="{% url 'admin:core_salesorder_change' sale.pk %}">{{ sale.code }}</a></td><td>{{ sale.client.name }}</td><td><span class="admin-status">{{ sale.status }}</span></td><td>{{ sale.sale_datetime|date:"d M Y" }}</td></tr>{% empty %}<tr><td colspan="4">No sales orders yet.</td></tr>{% endfor %}</tbody></table></div>
+      </section>
+      <section class="admin-widget admin-widget-quick">
+        <div class="admin-widget-head"><div><h2>Quick actions</h2><p>Go straight to a task</p></div></div>
+        <div class="admin-quick-grid">
+          <a href="/inventory/new/"><span>＋</span>Add item</a>
+          <a href="/procurement/new/"><span>▥</span>Purchase order</a>
+          <a href="/sales/new/"><span>▤</span>Open POS</a>
+          <a href="{% url 'admin:auth_user_add' %}"><span>♙</span>Add user</a>
+          <a href="/reports/"><span>▥</span>Reports</a>
+          <a href="{% url 'admin:core_systemresetaudit_changelist' %}"><span>◷</span>Audit history</a>
+        </div>
+      </section>
+    </div>
+
+    <details class="admin-all-models"><summary>Browse all administration models</summary><div class="admin-app-grid">{% for app in app_list %}<section class="admin-app-group"><h3>{{ app.name }}</h3><div class="admin-model-grid">{% for model in app.models %}{% if model.admin_url %}<a href="{{ model.admin_url }}">{{ model.name }} <span aria-hidden="true">→</span></a>{% endif %}{% endfor %}</div></section>{% endfor %}</div></details>
+  </div>
+</div>
+{% endblock %}

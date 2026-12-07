@@ -27,17 +27,25 @@ from .models import (
     StockMovement,
     StockRequest,
     Supplier,
+    SystemResetAudit,
     UserProfile,
 )
 
-admin.site.site_header = "GMI Inventory Administration"
-admin.site.site_title = "GMI Inventory Admin"
-admin.site.index_title = "Enterprise Inventory Control Center"
+admin.site.site_header = "DEVTOWN TECHNOLOGIES"
+admin.site.site_title = "DEVTOWN TECHNOLOGIES Admin"
+admin.site.index_title = "Control center"
+admin.site.index_template = "admin/system_index.html"
+admin.site.enable_nav_sidebar = False
 
 
 class PurchaseOrderLineInline(admin.TabularInline):
     model = PurchaseOrderLine
-    extra = 1
+    extra = 0
+    readonly_fields = ("item", "quantity", "unit_price", "received_quantity", "damaged_quantity", "missing_quantity")
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
 
 
 class SalesOrderLineInline(admin.TabularInline):
@@ -63,6 +71,31 @@ class BusinessProfileAdmin(admin.ModelAdmin):
         "currency_code",
     )
     search_fields = ("business_name", "business_phone", "business_email")
+
+
+@admin.register(SystemResetAudit)
+class SystemResetAuditAdmin(admin.ModelAdmin):
+    list_display = ("performed_at", "actor_username", "record_count", "stock_units")
+    search_fields = ("actor_username",)
+    readonly_fields = ("flow_id", "performed_at", "actor_username", "summary")
+    date_hierarchy = "performed_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Records cleared")
+    def record_count(self, obj):
+        return sum(obj.summary.get("records", {}).values()) + obj.summary.get("non_admin_users", 0)
+
+    @admin.display(description="Stock units before reset")
+    def stock_units(self, obj):
+        return obj.summary.get("stock_units", 0)
 
 
 @admin.register(Supplier)
@@ -147,6 +180,13 @@ class PurchaseOrderAdmin(admin.ModelAdmin):
     search_fields = ("code", "supplier__name", "bill_of_lading", "tracking_details")
     date_hierarchy = "expected_shipment_date"
     inlines = [PurchaseOrderLineInline]
+    readonly_fields = ("code", "supplier", "parent_order", "split_from_line", "status", "received_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SalesOrder)

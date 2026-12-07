@@ -39,7 +39,7 @@ class BusinessProfile(models.Model):
         (CURRENCY_CNY, _("CNY - Chinese Yuan")),
     ]
 
-    business_name = models.CharField(max_length=200, default="GMI TERRALINK")
+    business_name = models.CharField(max_length=200, default="Your Business")
     business_address = models.TextField(
         default="Hamdeen Lwanga Close, Mitala Road\n"
         "Lower Residence, Plot 10/12, Muyenga, Kampala"
@@ -63,6 +63,21 @@ class BusinessProfile(models.Model):
 
     def __str__(self):
         return self.business_name
+
+
+class SystemResetAudit(models.Model):
+    """Durable, aggregate-only history of completed business-data resets."""
+
+    flow_id = models.UUIDField(unique=True, editable=False)
+    performed_at = models.DateTimeField(auto_now_add=True)
+    actor_username = models.CharField(max_length=150)
+    summary = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-performed_at"]
+
+    def __str__(self):
+        return f"Reset by {self.actor_username} at {self.performed_at:%Y-%m-%d %H:%M}"
 
 
 class Supplier(TimeStampedModel):
@@ -892,14 +907,36 @@ def convert_quotation_to_sales_order(
 
 @transaction.atomic
 def receive_purchase_order(po, line_updates, destination_warehouse=None):
+    po = PurchaseOrder.objects.select_for_update().get(pk=po.pk)
+    if po.received_at:
+        raise ValidationError("This purchase order has already been received.")
     main_wh = destination_warehouse or get_main_warehouse()
     if main_wh.kind != Location.KIND_WAREHOUSE:
         raise ValidationError("Choose a warehouse for the receipt.")
+    order_lines = {line.pk: line for line in po.lines.select_for_update().select_related("item")}
+    if not order_lines:
+        raise ValidationError("A purchase order must have lines before it can be received.")
+    if len(line_updates) != len(order_lines) or {
+        update["line"].pk for update in line_updates
+    } != set(order_lines):
+        raise ValidationError("Receipt lines must match the purchase order exactly.")
+    validated = []
     for update in line_updates:
-        line = update["line"]
-        line.received_quantity = int(update["received_quantity"])
-        line.damaged_quantity = int(update["damaged_quantity"])
-        line.missing_quantity = int(update["missing_quantity"])
+        line = order_lines[update["line"].pk]
+        try:
+            received = int(update["received_quantity"])
+            damaged = int(update["damaged_quantity"])
+            missing = int(update["missing_quantity"])
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValidationError("Enter valid whole-number receipt quantities.") from exc
+        if not (0 <= received <= line.quantity and 0 <= damaged and 0 <= missing
+                and damaged + missing <= received):
+            raise ValidationError(f"Receipt quantities for {line.item.sku} exceed the ordered amount.")
+        validated.append((line, received, damaged, missing, update))
+    for line, received, damaged, missing, update in validated:
+        line.received_quantity = received
+        line.damaged_quantity = damaged
+        line.missing_quantity = missing
         line.save(
             update_fields=["received_quantity", "damaged_quantity", "missing_quantity"]
         )
@@ -931,7 +968,8 @@ def receive_purchase_order(po, line_updates, destination_warehouse=None):
         item.save(update_fields=item_fields)
 
     po.received_at = timezone.now()
-    po.save(update_fields=["received_at", "updated_at"])
+    po.status = PurchaseOrder.STATUS_ARRIVED
+    po.save(update_fields=["received_at", "status", "updated_at"])
 
 
 @transaction.atomic

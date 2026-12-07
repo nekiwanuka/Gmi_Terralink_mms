@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.urls import include, path
 from django.views.static import serve
 from rest_framework.routers import DefaultRouter
+from core.admin_reset import reset_system_view
 
 from core.views import (
     ClientViewSet,
@@ -82,6 +83,7 @@ router.register("mining-entries", MiningEntryViewSet)
 router.register("payroll-entries", PayrollEntryViewSet)
 
 urlpatterns = [
+    path("admin/reset-system/", admin.site.admin_view(reset_system_view), name="admin_reset_system"),
     path("admin/", admin.site.urls),
     path("i18n/", include("django.conf.urls.i18n")),
     path("api/", include(router.urls)),
