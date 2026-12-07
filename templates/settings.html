@@ -142,6 +142,16 @@
           </label>
         {% endfor %}
       </div>
+      <fieldset class="panel">
+        <legend>{% trans "Location and site access" %}</legend>
+        <label class="checkline"><input type="radio" name="access_scope" value="all" checked /> {% trans "All locations and sites" %}</label>
+        <label class="checkline"><input type="radio" name="access_scope" value="selected" /> {% trans "Selected locations and sites" %}</label>
+        <p class="muted">{% trans "A selected location grants all its sites. You can also select individual sites." %}</p>
+        <div class="permission-grid">
+          {% for location in access_locations %}<label class="permission-option"><input type="checkbox" name="allowed_locations" value="{{ location.pk }}" /> {{ location.name }} ({% trans "all sites" %})</label>{% endfor %}
+          {% for site in access_sites %}<label class="permission-option"><input type="checkbox" name="allowed_sites" value="{{ site.pk }}" /> {{ site.location.name }} / {{ site.name }}</label>{% endfor %}
+        </div>
+      </fieldset>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{% trans "Create User" %}</button>
       </div>
@@ -177,6 +187,7 @@
         </div>
         <div class="user-list-permissions"><span class="muted">{% trans "Permissions" %}:</span>
           {% for permission in up.assigned_role_permissions %}<span class="badge badge-grey">{{ permission }}</span>{% endfor %}
+          <span class="badge badge-grey">{{ up.scope_label }}</span>
         </div>
         {% if up.can_edit %}
         <details class="user-edit-details">
@@ -195,6 +206,16 @@
             <div class="permission-grid permission-grid-compact">
               {% for val, label in role_choices %}<label class="permission-option"><input type="checkbox" name="permissions" value="{{ val }}" {% if val in up.assigned_role_permissions %}checked{% endif %} /><span>{{ label }}</span></label>{% endfor %}
             </div>
+            <fieldset class="panel">
+              <legend>{% trans "Location and site access" %}</legend>
+              <label class="checkline"><input type="radio" name="access_scope" value="all" {% if up.access_all_sites %}checked{% endif %} /> {% trans "All locations and sites" %}</label>
+              <label class="checkline"><input type="radio" name="access_scope" value="selected" {% if not up.access_all_sites %}checked{% endif %} /> {% trans "Selected locations and sites" %}</label>
+              <p class="muted">{% trans "A location grants all its sites; select individual sites for narrower access." %}</p>
+              <div class="permission-grid permission-grid-compact">
+                {% for location in access_locations %}<label class="permission-option"><input type="checkbox" name="allowed_locations" value="{{ location.pk }}" {% if location.pk in up.assigned_location_ids %}checked{% endif %} /> {{ location.name }} ({% trans "all sites" %})</label>{% endfor %}
+                {% for site in access_sites %}<label class="permission-option"><input type="checkbox" name="allowed_sites" value="{{ site.pk }}" {% if site.pk in up.assigned_site_ids %}checked{% endif %} /> {{ site.location.name }} / {{ site.name }}</label>{% endfor %}
+              </div>
+            </fieldset>
             <div class="user-edit-flags">
               <label class="checkline"><input type="checkbox" name="is_active" {% if up.user.is_active %}checked{% endif %} {% if up.user == request.user %}disabled{% endif %} /> {% trans "Active" %}</label>
               <button type="submit" class="btn btn-primary btn-sm">{% trans "Save changes" %}</button>

@@ -284,6 +284,7 @@ class SalesOrder(TimeStampedModel):
     ]
 
     code = models.CharField(max_length=30, unique=True)
+    pos_submission_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
     front_store = models.ForeignKey(
         "Location", on_delete=models.PROTECT, null=True, blank=True,
         related_name="sales_orders",
@@ -740,43 +741,72 @@ def create_sales_order_with_invoice(
     payment_transaction_id="",
     salesperson=None,
     front_store=None,
+    fulfill_immediately=False,
+    pos_submission_key=None,
 ):
     store = front_store or get_main_store()
     if store.kind != Location.KIND_STORE or store.role != Location.ROLE_FRONT:
         raise ValidationError("Select a front store for this sale.")
+    normalized = {}
+    for line in lines:
+        item = line["item"]
+        qty = int(line["quantity"])
+        price = Decimal(line["unit_price"])
+        if qty <= 0 or not price.is_finite() or price < 0:
+            raise ValidationError("Each item needs a positive quantity and a valid price.")
+        if item.pk in normalized:
+            if normalized[item.pk]["unit_price"] != price:
+                raise ValidationError(f"Use one price for repeated item {item.sku}.")
+            normalized[item.pk]["quantity"] += qty
+        else:
+            normalized[item.pk] = {"item": item, "quantity": qty, "unit_price": price}
+    if not normalized:
+        raise ValidationError("Add at least one order line.")
+    discount_amount = Decimal(discount_amount or 0)
+    tax_amount = Decimal(tax_amount or 0)
+    deposit = Decimal(deposit or 0)
+    if any(not value.is_finite() or value < 0 for value in (discount_amount, tax_amount, deposit)):
+        raise ValidationError("Discount, tax and payment must be valid non-negative amounts.")
+    # Lock stock rows before evaluating commitments so two checkouts cannot both
+    # allocate the same storefront quantity on databases with row locking.
+    list(StockLocation.objects.select_for_update().filter(
+        location=store, item_id__in=normalized,
+    ).order_by("item_id"))
+    can_fulfill = True
+    for line in normalized.values():
+        available = get_available_front_store_quantity(line["item"], store)
+        if available < line["quantity"]:
+            can_fulfill = False
+            if not allow_override or fulfill_immediately:
+                raise ValidationError(
+                    f"Only {available} {line['item'].unit} of {line['item'].sku} remain "
+                    f"at {store.code}. Request stock or save a backorder."
+                )
+    total_due = max(Decimal("0"), sum(
+        line["quantity"] * line["unit_price"] for line in normalized.values()
+    ) - discount_amount + tax_amount)
+    if payment_method == Payment.MODE_CASH and fulfill_immediately:
+        deposit = min(deposit, total_due)  # Tender above total is change, not revenue.
+    elif deposit > total_due:
+        raise ValidationError("Payment amount cannot exceed the sale total.")
     order = SalesOrder.objects.create(
         code=generate_code("SO"),
         client=client,
         estimated_delivery_date=estimated_delivery_date,
         allow_no_stock_override=allow_override,
-        discount_amount=Decimal(discount_amount or 0),
-        tax_amount=Decimal(tax_amount or 0),
+        discount_amount=discount_amount,
+        tax_amount=tax_amount,
         payment_method=payment_method,
         salesperson=salesperson,
         front_store=store,
+        pos_submission_key=pos_submission_key,
     )
-
-    can_fulfill = True
-    for line in lines:
-        item = line["item"]
-        qty = int(line["quantity"])
-        price = Decimal(line["unit_price"])
-
-        store_qty = get_stock_quantity(item, store)
-        if store_qty <= 0 and not allow_override:
-            raise ValidationError(
-                f"Cannot sell {item.sku}: storefront stock is 0. "
-                "Request a transfer from the warehouse first."
-            )
-
-        if store_qty < qty:
-            can_fulfill = False
-
+    for line in normalized.values():
         SalesOrderLine.objects.create(
             sales_order=order,
-            item=item,
-            quantity=qty,
-            unit_price=price,
+            item=line["item"],
+            quantity=line["quantity"],
+            unit_price=line["unit_price"],
         )
 
     order.status = (
@@ -802,6 +832,9 @@ def create_sales_order_with_invoice(
             invoice=invoice, amount=deposit, mode=payment_method,
             transaction_id=payment_transaction_id,
         )
+
+    if fulfill_immediately:
+        deliver_sales_order(order)
 
     return order
 
@@ -1006,6 +1039,13 @@ class UserProfile(models.Model):
         related_name="profile",
     )
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_SALES)
+    access_all_sites = models.BooleanField(default=True)
+    allowed_locations = models.ManyToManyField(
+        "BusinessLocation", blank=True, related_name="user_profiles"
+    )
+    allowed_sites = models.ManyToManyField(
+        "Site", blank=True, related_name="user_profiles"
+    )
 
     def __str__(self):
         return f"{self.user.username} ({self.role})"

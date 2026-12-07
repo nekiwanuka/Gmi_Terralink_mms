@@ -5,7 +5,7 @@ import uuid
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.forms import AuthenticationForm
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 
 from .access import (
@@ -24,6 +25,14 @@ from .access import (
     user_effective_roles,
 )
 from .decorators import role_required
+from .site_access import (
+    accessible_locations, accessible_sites, accessible_stock_places,
+    can_manage_place_structure, has_all_site_access, parse_user_site_scope,
+    require_company_wide_access, require_stock_place_access,
+    save_user_site_scope,
+    scoped_quotations, scoped_sales_orders, scoped_stock_movements,
+    scoped_stock_requests,
+)
 from .forms import (
     ClientForm,
     ExpenseForm,
@@ -105,22 +114,33 @@ def workflow_view(request):
 # ---------- DRF ViewSets (API kept intact) ----------
 
 
-class SupplierViewSet(viewsets.ModelViewSet):
+class FullSiteAPIPermission(BasePermission):
+    """Legacy API resources lack site fields; restricted users cannot use them."""
+
+    def has_permission(self, request, view):
+        return has_all_site_access(request.user)
+
+
+class FullSiteAPIModelViewSet(viewsets.ModelViewSet):
+    permission_classes = [IsAuthenticated, FullSiteAPIPermission]
+
+
+class SupplierViewSet(FullSiteAPIModelViewSet):
     queryset = Supplier.objects.all().order_by("-id")
     serializer_class = SupplierSerializer
 
 
-class ClientViewSet(viewsets.ModelViewSet):
+class ClientViewSet(FullSiteAPIModelViewSet):
     queryset = Client.objects.all().order_by("-id")
     serializer_class = ClientSerializer
 
 
-class InventoryItemViewSet(viewsets.ModelViewSet):
+class InventoryItemViewSet(FullSiteAPIModelViewSet):
     queryset = InventoryItem.objects.all().order_by("-id")
     serializer_class = InventoryItemSerializer
 
 
-class PurchaseOrderViewSet(viewsets.ModelViewSet):
+class PurchaseOrderViewSet(FullSiteAPIModelViewSet):
     queryset = PurchaseOrder.objects.prefetch_related("lines").order_by("-id")
     serializer_class = PurchaseOrderSerializer
 
@@ -135,7 +155,7 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
         return Response({"detail": "Receiving applied and inventory updated."})
 
 
-class SalesOrderViewSet(viewsets.ModelViewSet):
+class SalesOrderViewSet(FullSiteAPIModelViewSet):
     queryset = SalesOrder.objects.prefetch_related("lines").order_by("-id")
     serializer_class = SalesOrderSerializer
 
@@ -151,7 +171,7 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
         return Response({"detail": "Order delivered and inventory reduced."})
 
 
-class PaymentViewSet(viewsets.ModelViewSet):
+class PaymentViewSet(FullSiteAPIModelViewSet):
     queryset = Payment.objects.select_related("invoice").order_by("-id")
     serializer_class = PaymentSerializer
 
@@ -170,23 +190,24 @@ class PaymentViewSet(viewsets.ModelViewSet):
 
 
 class ReceiptViewSet(viewsets.ReadOnlyModelViewSet):
+    permission_classes = [IsAuthenticated, FullSiteAPIPermission]
     queryset = Receipt.objects.select_related("payment", "payment__invoice").order_by(
         "-id"
     )
     serializer_class = ReceiptSerializer
 
 
-class ExpenseViewSet(viewsets.ModelViewSet):
+class ExpenseViewSet(FullSiteAPIModelViewSet):
     queryset = Expense.objects.select_related("supplier").order_by("-id")
     serializer_class = ExpenseSerializer
 
 
-class MiningEntryViewSet(viewsets.ModelViewSet):
+class MiningEntryViewSet(FullSiteAPIModelViewSet):
     queryset = MiningEntry.objects.all().order_by("-date", "-id")
     serializer_class = MiningEntrySerializer
 
 
-class PayrollEntryViewSet(viewsets.ModelViewSet):
+class PayrollEntryViewSet(FullSiteAPIModelViewSet):
     queryset = PayrollEntry.objects.all().order_by("-date", "-id")
     serializer_class = PayrollEntrySerializer
 
@@ -315,6 +336,39 @@ def access_denied(request):
 
 @role_required("Owner", "Procurement", "Finance", "Warehouse", "Sales", "Operations")
 def dashboard(request):
+    if not has_all_site_access(request.user):
+        orders = scoped_sales_orders(request.user, SalesOrder.objects.all())
+        invoices = Invoice.objects.filter(sales_order__in=orders)
+        payments = Payment.objects.filter(invoice__in=invoices, is_refunded=False)
+        balances = StockLocation.objects.filter(location__in=accessible_stock_places(request.user))
+        now = timezone.localdate()
+        total_invoiced = invoices.aggregate(total=Sum("total_amount"))["total"] or 0
+        total_paid = payments.aggregate(total=Sum("amount"))["total"] or 0
+        stock_by_item = dict(balances.values("item_id").annotate(total=Sum("quantity")).values_list("item_id", "total"))
+        low_stock_count = sum(
+            1 for item_id, threshold in InventoryItem.objects.filter(
+                pk__in=stock_by_item
+            ).values_list("pk", "reorder_level")
+            if 0 < stock_by_item[item_id] <= threshold
+        )
+        return render(request, "dashboard.html", {
+            "scoped_dashboard": True,
+            "total_invoiced": total_invoiced, "total_paid": total_paid,
+            "outstanding": total_invoiced - total_paid,
+            "expenses": 0, "supplier_dues": 0,
+            "low_stock_count": low_stock_count,
+            "out_of_stock_count": 0,
+            "month_sales": payments.filter(created_at__year=now.year, created_at__month=now.month).aggregate(total=Sum("amount"))["total"] or 0,
+            "today_sales": payments.filter(created_at__date=now).aggregate(total=Sum("amount"))["total"] or 0,
+            "month_output": 0,
+            "warehouse_stock": balances.filter(location__kind=Location.KIND_WAREHOUSE).aggregate(total=Sum("quantity"))["total"] or 0,
+            "storefront_stock": balances.filter(location__role=Location.ROLE_FRONT).aggregate(total=Sum("quantity"))["total"] or 0,
+            "pending_requests": scoped_stock_requests(request.user, StockRequest.objects.filter(status=StockRequest.STATUS_PENDING)).count(),
+            "top_products": SalesOrderLine.objects.filter(sales_order__in=orders, sales_order__status=SalesOrder.STATUS_DELIVERED).values("item__sku", "item__name").annotate(qty=Sum("quantity"), revenue=Sum(F("quantity") * F("unit_price"))).order_by("-qty")[:5],
+            "top_customers": invoices.values("client__name").annotate(total=Sum("total_amount")).order_by("-total")[:5],
+            "recent_orders": orders.select_related("client").order_by("-id")[:10],
+            "recent_pos": PurchaseOrder.objects.none(), "alerts": [],
+        })
     total_invoiced = Invoice.objects.aggregate(x=Sum("total_amount")).get("x") or 0
     total_paid = Payment.objects.aggregate(x=Sum("amount")).get("x") or 0
     outstanding = total_invoiced - total_paid
@@ -517,6 +571,11 @@ def settings_page(request):
             password_confirm = request.POST.get("password_confirm", "")
             new_role = request.POST.get("role")
             selected_permissions = request.POST.getlist("permissions")
+            try:
+                site_scope = parse_user_site_scope(request.POST)
+            except ValidationError as exc:
+                messages.error(request, str(exc))
+                return redirect("settings")
             if not username or not password:
                 messages.error(request, "Username and password are required.")
                 return redirect("settings")
@@ -549,6 +608,7 @@ def settings_page(request):
             profile_obj.role = new_role
             profile_obj.save(update_fields=["role"])
             set_user_role_permissions(user, selected_permissions, new_role)
+            save_user_site_scope(profile_obj, site_scope)
             messages.success(request, f"User {user.username} created.")
         elif act == "update_user":
             if not can_manage_users:
@@ -557,6 +617,11 @@ def settings_page(request):
             user_id = request.POST.get("user_id")
             new_role = request.POST.get("role")
             selected_permissions = request.POST.getlist("permissions")
+            try:
+                site_scope = parse_user_site_scope(request.POST)
+            except ValidationError as exc:
+                messages.error(request, str(exc))
+                return redirect("settings")
             if new_role not in role_value_set():
                 messages.error(request, "Choose a valid role.")
                 return redirect("settings")
@@ -595,11 +660,18 @@ def settings_page(request):
             profile_obj.role = new_role
             profile_obj.save(update_fields=["role"])
             set_user_role_permissions(user, selected_permissions, new_role)
+            save_user_site_scope(profile_obj, site_scope)
             messages.success(request, f"User {user.username} updated.")
         return redirect("settings")
     for user_profile in users:
         selected_permissions = get_selected_role_permissions(user_profile.user)
         user_profile.assigned_role_permissions = sorted(selected_permissions or {user_profile.role})
+        user_profile.assigned_location_ids = set(user_profile.allowed_locations.values_list("pk", flat=True))
+        user_profile.assigned_site_ids = set(user_profile.allowed_sites.values_list("pk", flat=True))
+        user_profile.scope_label = (
+            "All locations" if user_profile.access_all_sites else
+            f"{len(user_profile.assigned_location_ids)} locations, {len(user_profile.assigned_site_ids)} sites"
+        )
         user_profile.can_edit = can_manage_users and (
             can_manage_admins or not (
                 user_profile.user.is_superuser
@@ -619,6 +691,8 @@ def settings_page(request):
                 [choice for choice in UserProfile.ROLE_CHOICES
                  if choice[0] != UserProfile.ROLE_ADMIN]
             ),
+            "access_locations": BusinessLocation.objects.order_by("name"),
+            "access_sites": Site.objects.select_related("location").order_by("location__name", "name"),
             "can_manage_users": can_manage_users,
             "can_manage_admins": can_manage_admins,
             "search_query": search_query,
@@ -831,6 +905,7 @@ def warehouse_receive(request, pk):
             warehouse = (get_object_or_404(Location, pk=warehouse_id,
                                            kind=Location.KIND_WAREHOUSE)
                          if warehouse_id else get_main_warehouse())
+            require_stock_place_access(request.user, warehouse)
             receive_purchase_order(po, line_updates, destination_warehouse=warehouse)
             messages.success(request, f"PO {po.code} received. Inventory updated.")
             return redirect("procurement_list")
@@ -843,7 +918,7 @@ def warehouse_receive(request, pk):
             "po": po,
             "categories": Category.objects.order_by("name"),
             "brands": Brand.objects.order_by("name"),
-            "warehouses": Location.objects.filter(kind=Location.KIND_WAREHOUSE).select_related("site").order_by("site__name", "name"),
+            "warehouses": accessible_stock_places(request.user).filter(kind=Location.KIND_WAREHOUSE).select_related("site").order_by("site__name", "name"),
         },
     )
 
@@ -859,11 +934,12 @@ def inventory_list(request):
         items = items.filter(Q(name__icontains=q) | Q(sku__icontains=q)
                              | Q(barcode__icontains=q) | Q(category__icontains=q)
                              | Q(brand__name__icontains=q))
-    warehouse = get_main_warehouse()
-    store = get_main_store()
-    locations = list(
-        Location.objects.select_related("parent", "parent__parent", "site").order_by("name")
-    )
+    warehouse = (get_main_warehouse() if has_all_site_access(request.user) else
+                 accessible_stock_places(request.user).filter(kind=Location.KIND_WAREHOUSE).first())
+    store = (get_main_store() if has_all_site_access(request.user) else
+             accessible_stock_places(request.user).filter(role=Location.ROLE_FRONT).first())
+    locations = list(accessible_stock_places(request.user).select_related(
+        "parent", "parent__parent", "site").order_by("name"))
     location_paths = {location.pk: location.path for location in locations}
     deepest_first = sorted(
         locations, key=lambda location: location.full_path.count(" / "),
@@ -872,9 +948,19 @@ def inventory_list(request):
     items = list(
         items.prefetch_related("stock_locations__location", "brand", "supplier")
     )
+    scoped_reserved = {}
+    if not has_all_site_access(request.user):
+        scoped_reserved = dict(SalesOrderLine.objects.filter(
+            sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.filter(
+                status=SalesOrder.STATUS_PROCESSING))
+        ).values("item_id").annotate(total=Sum("quantity")).values_list("item_id", "total"))
     for item in items:
-        direct = {row.location_id: row.quantity for row in item.stock_locations.all()}
+        visible_location_ids = set(location_paths)
+        direct = {row.location_id: row.quantity for row in item.stock_locations.all()
+                  if row.location_id in visible_location_ids}
         item.stock_on_hand = sum(direct.values())
+        if not has_all_site_access(request.user):
+            item.reserved_stock = scoped_reserved.get(item.pk, 0)
         site_totals = {}
         for location in locations:
             key = ((location.site.code, location.site.name) if location.site_id else
@@ -886,8 +972,8 @@ def inventory_list(request):
         for location in deepest_first:
             if location.parent_id:
                 totals[location.parent_id] = totals.get(location.parent_id, 0) + totals.get(location.pk, 0)
-        item.warehouse_qty = totals.get(warehouse.pk, 0)
-        item.store_qty = totals.get(store.pk, 0)
+        item.warehouse_qty = totals.get(warehouse.pk, 0) if warehouse else 0
+        item.store_qty = totals.get(store.pk, 0) if store else 0
         item.location_balances = [
             {"path": location_paths[location.pk], "direct": direct.get(location.pk, 0),
              "quantity": totals.get(location.pk, 0)}
@@ -903,10 +989,14 @@ def inventory_list(request):
 @role_required("Owner", "Warehouse")
 def inventory_create(request):
     form = InventoryItemForm(request.POST or None, request.FILES or None)
+    form.fields["warehouse_location"].queryset = accessible_stock_places(request.user).filter(
+        pk__in=Location.valid_stock_locations().values("pk"))
     if request.method == "POST" and form.is_valid():
-        item = form.save()
         qty = form.cleaned_data.get("quantity_stocked") or 0
         location = form.cleaned_data.get("warehouse_location") or get_main_warehouse()
+        if qty > 0:
+            require_stock_place_access(request.user, location)
+        item = form.save()
         if qty > 0:
             record_stock_movement(
                 kind=StockMovement.KIND_PURCHASE,
@@ -931,11 +1021,19 @@ def inventory_create(request):
 @role_required("Owner", "Warehouse")
 def inventory_edit(request, pk):
     item = get_object_or_404(InventoryItem, pk=pk)
+    if not has_all_site_access(request.user) and item.stock_locations.exclude(
+        location__in=accessible_stock_places(request.user)
+    ).exists():
+        raise PermissionDenied("This shared item has stock outside your assigned sites.")
     form = InventoryItemForm(request.POST or None, request.FILES or None, instance=item)
+    form.fields["warehouse_location"].queryset = accessible_stock_places(request.user).filter(
+        pk__in=Location.valid_stock_locations().values("pk"))
     if request.method == "POST" and form.is_valid():
-        item = form.save()
         qty = form.cleaned_data.get("quantity_stocked") or 0
         location = form.cleaned_data.get("warehouse_location") or get_main_warehouse()
+        if qty > 0:
+            require_stock_place_access(request.user, location)
+        item = form.save()
         if qty > 0:
             record_stock_movement(
                 kind=StockMovement.KIND_PURCHASE,
@@ -965,7 +1063,7 @@ def inventory_edit(request, pk):
 @role_required("Owner", "Sales", "Finance")
 def sales_list(request):
     status_filter = request.GET.get("status", "")
-    orders = SalesOrder.objects.select_related("client").order_by("-id")
+    orders = scoped_sales_orders(request.user, SalesOrder.objects.select_related("client")).order_by("-id")
     if status_filter:
         orders = orders.filter(status=status_filter)
     q = request.GET.get("q", "").strip()
@@ -987,34 +1085,61 @@ def sales_list(request):
 @role_required("Owner", "Sales")
 def sales_create(request):
     clients = Client.objects.all().order_by("name")
-    default_store = get_main_store()
-    front_stores = Location.front_stores().select_related("geographic_location").order_by("geographic_location__name")
-    store_id = request.POST.get("front_store") if request.method == "POST" else request.GET.get("front_store")
-    store = Location.front_stores().filter(pk=store_id).first() if store_id else default_store
-    if store is None:
-        store = default_store
+    front_stores = list(Location.front_stores().filter(site__in=accessible_sites(request.user)).select_related("site", "site__location").order_by("site__location__name", "site__name"))
+    site_id = request.POST.get("site") if request.method == "POST" else request.GET.get("site")
+    store = next((front for front in front_stores if str(front.site_id) == str(site_id)), None)
+    if request.method == "GET" and store is None:
+        store = front_stores[0] if front_stores else None
     items = list(InventoryItem.objects.all().order_by("name"))
-    for item in items:
-        item.store_stock = get_stock_quantity(item, store)
+    site_stock = {
+        str(front.site_id): {
+            str(item.pk): get_available_front_store_quantity(item, front)
+            for item in items
+        } for front in front_stores
+    }
+    initial_lines = []
+    if request.method == "POST":
+        index = 0
+        while f"line_{index}_item" in request.POST:
+            initial_lines.append({
+                "item": request.POST.get(f"line_{index}_item", ""),
+                "qty": request.POST.get(f"line_{index}_qty", "1"),
+                "price": request.POST.get(f"line_{index}_price", "0"),
+            })
+            index += 1
     context = {
         "clients": clients,
         "items": items,
         "payment_modes": Payment.MODE_CHOICES,
         "front_stores": front_stores,
         "selected_front_store": store,
+        "site_stock": site_stock,
+        "initial_lines": initial_lines,
+        "submission_key": request.POST.get("submission_key") if request.method == "POST" else uuid.uuid4().hex,
     }
     if request.method == "POST":
-        if store_id and not Location.front_stores().filter(pk=store_id).exists():
-            messages.error(request, "Select a valid front store.")
+        if not store:
+            messages.error(request, "Select a valid site with a front store.")
+            return render(request, "sales/create.html", context)
+        submission_key = (request.POST.get("submission_key") or "").strip()
+        if not submission_key or len(submission_key) > 64:
+            messages.error(request, "Refresh the POS page before submitting this sale.")
+            return render(request, "sales/create.html", context)
+        existing = SalesOrder.objects.filter(pos_submission_key=submission_key).first()
+        if existing:
+            return redirect("sales_detail", pk=existing.pk)
+        action = request.POST.get("sale_action")
+        if action not in ("handover", "order"):
+            messages.error(request, "Choose Complete & hand over or Save order/backorder.")
             return render(request, "sales/create.html", context)
         client_id = request.POST.get("client")
-        est_date = request.POST.get("estimated_delivery_date") or None
-        allow_override = request.POST.get("allow_no_stock_override") == "on"
-        deposit_str = (request.POST.get("deposit", "0") or "0").strip()
         try:
-            deposit = Decimal(deposit_str)
-        except Exception:
-            deposit = Decimal("0")
+            deposit = Decimal(request.POST.get("deposit", "0") or "0")
+            discount = Decimal(request.POST.get("discount", "0") or "0")
+            tax = Decimal(request.POST.get("tax", "0") or "0")
+        except (ValueError, ArithmeticError):
+            messages.error(request, "Enter valid payment, discount and tax amounts.")
+            return render(request, "sales/create.html", context)
         if client_id:
             try:
                 client = Client.objects.get(pk=int(client_id))
@@ -1030,42 +1155,50 @@ def sales_create(request):
                     "credit_limit": 0,
                 },
             )
-        raw_lines = _parse_lines(request.POST)
-        if not raw_lines:
+        if not initial_lines or any(not line["item"] for line in initial_lines):
             messages.error(request, "Add at least one order line.")
             return render(request, "sales/create.html", context)
         parsed = []
-        for ln in raw_lines:
+        for ln in initial_lines:
             try:
-                it = InventoryItem.objects.get(pk=ln["item_id"])
+                it = InventoryItem.objects.get(pk=int(ln["item"]))
                 parsed.append(
                     {
                         "item": it,
-                        "quantity": ln["quantity"],
-                        "unit_price": ln["unit_price"],
+                        "quantity": int(ln["qty"]),
+                        "unit_price": Decimal(ln["price"]),
                     }
                 )
-            except InventoryItem.DoesNotExist:
-                messages.error(request, "Invalid item selected.")
+            except (InventoryItem.DoesNotExist, ValueError, ArithmeticError):
+                messages.error(request, "Check the item, quantity and price on every line.")
                 return render(request, "sales/create.html", context)
         try:
             order = create_sales_order_with_invoice(
                 client=client,
-                estimated_delivery_date=est_date,
-                allow_override=allow_override,
+                estimated_delivery_date=None,
+                allow_override=action == "order",
                 lines=parsed,
                 deposit=deposit,
-                discount_amount=Decimal(request.POST.get("discount", "0") or "0"),
-                tax_amount=Decimal(request.POST.get("tax", "0") or "0"),
+                discount_amount=discount,
+                tax_amount=tax,
                 payment_method=request.POST.get("payment_method", Payment.MODE_CASH),
                 payment_transaction_id=request.POST.get("transaction_id", ""),
                 salesperson=request.user if request.user.is_authenticated else None,
                 front_store=store,
+                fulfill_immediately=action == "handover",
+                pos_submission_key=submission_key,
             )
-            messages.success(
-                request, f"Order {order.code} created. Invoice auto-generated."
-            )
+            change = max(Decimal("0"), deposit - order.total_due) if action == "handover" and order.payment_method == Payment.MODE_CASH else Decimal("0")
+            success = f"Sale {order.code} handed over." if action == "handover" else f"Order {order.code} saved; stock has not been handed over."
+            if change:
+                success += f" Change due: {change:.2f}."
+            messages.success(request, success)
             return redirect("sales_detail", pk=order.pk)
+        except IntegrityError:
+            existing = SalesOrder.objects.filter(pos_submission_key=submission_key).first()
+            if existing:
+                return redirect("sales_detail", pk=existing.pk)
+            raise
         except ValidationError as e:
             msg = e.messages[0]
             messages.error(request, msg)
@@ -1075,7 +1208,7 @@ def sales_create(request):
 @role_required("Owner", "Sales", "Finance")
 def sales_detail(request, pk):
     order = get_object_or_404(
-        SalesOrder.objects.select_related("client").prefetch_related("lines__item"),
+        scoped_sales_orders(request.user, SalesOrder.objects.select_related("client").prefetch_related("lines__item")),
         pk=pk,
     )
     invoice = getattr(order, "invoice", None)
@@ -1102,7 +1235,7 @@ def sales_detail(request, pk):
 
 @role_required("Owner", "Warehouse", "Sales")
 def sales_deliver(request, pk):
-    order = get_object_or_404(SalesOrder, pk=pk)
+    order = get_object_or_404(scoped_sales_orders(request.user, SalesOrder.objects.all()), pk=pk)
     if request.method == "POST":
         try:
             deliver_sales_order(order)
@@ -1115,7 +1248,7 @@ def sales_deliver(request, pk):
 
 @role_required("Owner", "Finance")
 def sales_pay_invoice(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = get_object_or_404(Invoice.objects.filter(sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.all())), pk=pk)
     if request.method == "POST":
         amount_str = (request.POST.get("amount", "0") or "0").strip()
         mode = request.POST.get("mode", Payment.MODE_CASH)
@@ -1138,7 +1271,7 @@ def sales_pay_invoice(request, pk):
 
 @role_required("Owner", "Finance")
 def billing_overview(request):
-    invoices = Invoice.objects.select_related("client", "sales_order").order_by("-id")
+    invoices = Invoice.objects.filter(sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.all())).select_related("client", "sales_order").order_by("-id")
     q = request.GET.get("q", "").strip()
     if q:
         invoices = invoices.filter(Q(code__icontains=q) | Q(client__name__icontains=q)
@@ -1161,7 +1294,7 @@ def billing_overview(request):
 
 @role_required("Owner", "Finance")
 def billing_pay_invoice(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = get_object_or_404(Invoice.objects.filter(sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.all())), pk=pk)
     if request.method == "POST":
         amount_str = (request.POST.get("amount", "0") or "0").strip()
         mode = request.POST.get("mode", Payment.MODE_CASH)
@@ -1179,6 +1312,7 @@ def billing_pay_invoice(request, pk):
 
 @role_required("Owner", "Finance")
 def billing_expenses(request):
+    require_company_wide_access(request.user)
     form = ExpenseForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -1272,6 +1406,7 @@ def contacts_edit_client(request, pk):
 
 @role_required("Owner", "Finance", "Operations")
 def payroll_list(request):
+    require_company_wide_access(request.user)
     month = request.GET.get("month", "")
     entries = PayrollEntry.objects.all().order_by("-date", "-id")
     q = request.GET.get("q", "").strip()
@@ -1294,6 +1429,7 @@ def payroll_list(request):
 
 @role_required("Owner", "Finance", "Operations")
 def payroll_create(request):
+    require_company_wide_access(request.user)
     form = PayrollEntryForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         entry = form.save()
@@ -1307,6 +1443,7 @@ def payroll_create(request):
 
 @role_required("Owner", "Operations")
 def mining_list(request):
+    require_company_wide_access(request.user)
     month = request.GET.get("month", "")
     entries = MiningEntry.objects.all().order_by("-date", "-id")
     q = request.GET.get("q", "").strip()
@@ -1331,6 +1468,7 @@ def mining_list(request):
 
 @role_required("Owner", "Operations")
 def mining_create(request):
+    require_company_wide_access(request.user)
     form = MiningEntryForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         entry = form.save()
@@ -1345,7 +1483,7 @@ def mining_create(request):
 @role_required("Owner", "Finance", "Sales")
 def invoice_document(request, invoice_id):
     invoice = get_object_or_404(
-        Invoice.objects.select_related("client", "sales_order"), id=invoice_id
+        Invoice.objects.filter(sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.all())).select_related("client", "sales_order"), id=invoice_id
     )
     return render(
         request,
@@ -1361,7 +1499,7 @@ def invoice_document(request, invoice_id):
 @role_required("Owner", "Finance", "Sales")
 def receipt_document(request, receipt_id):
     receipt = get_object_or_404(
-        Receipt.objects.select_related(
+        Receipt.objects.filter(payment__invoice__sales_order__in=scoped_sales_orders(request.user, SalesOrder.objects.all())).select_related(
             "payment", "payment__invoice", "payment__invoice__client"
         ),
         id=receipt_id,
@@ -1388,6 +1526,7 @@ def quotation_list(request):
         .prefetch_related("lines")
         .order_by("-id")
     )
+    quotes = scoped_quotations(request.user, quotes)
     if status_filter:
         quotes = quotes.filter(status=status_filter)
     site_id = request.GET.get("site", "")
@@ -1405,7 +1544,7 @@ def quotation_list(request):
             "quotes": quotes,
             "status_choices": Quotation.STATUS_CHOICES,
             "current_status": status_filter,
-            "sites": Site.objects.order_by("name"),
+            "sites": accessible_sites(request.user).order_by("name"),
             "current_site": site_id,
         },
     )
@@ -1415,13 +1554,14 @@ def quotation_list(request):
 def quotation_create(request):
     clients = Client.objects.all().order_by("name")
     items = InventoryItem.objects.all().order_by("name")
-    front_stores = Location.front_stores().select_related("site", "site__location").order_by("site__name")
+    front_stores = Location.front_stores().filter(site__in=accessible_sites(request.user)).select_related("site", "site__location").order_by("site__name")
     site_stock = {}
     for balance in StockLocation.objects.filter(location__in=front_stores, quantity__gt=0):
         available = get_available_front_store_quantity(balance.item_id, balance.location)
         if available:
             site_stock.setdefault(str(balance.location.site_id), {})[str(balance.item_id)] = available
     form = QuotationForm(request.POST or None)
+    form.fields["site"].queryset = accessible_sites(request.user)
     if request.method == "POST":
         raw_lines = _parse_lines(request.POST)
         if not form.is_valid():
@@ -1475,9 +1615,9 @@ def quotation_create(request):
 @role_required("Owner", "Sales", "Finance")
 def quotation_detail(request, pk):
     quote = get_object_or_404(
-        Quotation.objects.select_related(
+        scoped_quotations(request.user, Quotation.objects.select_related(
             "client", "converted_sales_order", "site__location", "front_store"
-        ).prefetch_related("lines__item"),
+        ).prefetch_related("lines__item")),
         pk=pk,
     )
     converted_invoice = None
@@ -1496,14 +1636,14 @@ def quotation_detail(request, pk):
             "status_choices": Quotation.STATUS_CHOICES,
             "converted_invoice": converted_invoice,
             "converted_receipts": converted_receipts,
-            "front_stores": Location.front_stores().select_related("site", "geographic_location").order_by("site__name"),
+            "front_stores": Location.front_stores().filter(site__in=accessible_sites(request.user)).select_related("site", "geographic_location").order_by("site__name"),
         },
     )
 
 
 @role_required("Owner", "Sales")
 def quotation_set_status(request, pk):
-    quote = get_object_or_404(Quotation, pk=pk)
+    quote = get_object_or_404(scoped_quotations(request.user, Quotation.objects.all()), pk=pk)
     if request.method == "POST":
         new_status = request.POST.get("status")
         valid = {s for s, _ in Quotation.STATUS_CHOICES} - {Quotation.STATUS_CONVERTED}
@@ -1518,7 +1658,7 @@ def quotation_set_status(request, pk):
 
 @role_required("Owner", "Sales", "Finance")
 def quotation_convert(request, pk):
-    quote = get_object_or_404(Quotation, pk=pk)
+    quote = get_object_or_404(scoped_quotations(request.user, Quotation.objects.all()), pk=pk)
     if request.method == "POST":
         allow_override = request.POST.get("allow_no_stock_override") == "on"
         deposit_str = (request.POST.get("deposit", "0") or "0").strip()
@@ -1534,7 +1674,7 @@ def quotation_convert(request, pk):
                 if not front_store or str(front_store.pk) != store_id:
                     raise ValidationError("Use the quotation site's front store.")
             else:
-                front_store = (get_object_or_404(Location.front_stores(), pk=store_id)
+                front_store = (get_object_or_404(Location.front_stores().filter(site__in=accessible_sites(request.user)), pk=store_id)
                                if store_id else get_main_store())
             order = convert_quotation_to_sales_order(
                 quote,
@@ -1558,7 +1698,7 @@ def quotation_convert(request, pk):
 @role_required("Owner", "Sales", "Finance")
 def quotation_document(request, pk):
     quote = get_object_or_404(
-        Quotation.objects.select_related("client", "site__location", "front_store").prefetch_related("lines__item"),
+        scoped_quotations(request.user, Quotation.objects.select_related("client", "site__location", "front_store").prefetch_related("lines__item")),
         pk=pk,
     )
     return render(
@@ -1573,6 +1713,8 @@ def quotation_document(request, pk):
 
 @role_required("Owner", "Admin", "General Manager", "Store Manager")
 def reports_overview(request):
+    if not has_all_site_access(request.user):
+        raise PermissionDenied("This report includes company-wide records without site attribution.")
     from datetime import date, timedelta
 
     today = timezone.localdate()
@@ -1755,6 +1897,8 @@ def reports_overview(request):
 @role_required("Owner", "Warehouse", "Operations")
 def locations_list(request):
     if request.method == "POST":
+        if not can_manage_place_structure(request.user):
+            raise PermissionDenied("Only an Owner or Admin may manage locations and sites.")
         if request.POST.get("action") == "geographic_location":
             try:
                 name = (request.POST.get("name") or "").strip()
@@ -1833,7 +1977,7 @@ def locations_list(request):
                 messages.error(request, f"Invalid location: {exc}")
         return redirect("locations_list")
 
-    locations = Location.objects.select_related("parent", "site", "geographic_location").all()
+    locations = accessible_stock_places(request.user).select_related("parent", "site", "geographic_location")
     q = request.GET.get("q", "").strip()
     if q:
         locations = locations.filter(Q(code__icontains=q) | Q(name__icontains=q)
@@ -1845,16 +1989,17 @@ def locations_list(request):
         {
             "locations": locations,
             "kind_choices": Location.KIND_CHOICES,
-            "sites": Site.objects.order_by("name"),
-            "geographic_locations": BusinessLocation.objects.order_by("name"),
+            "sites": accessible_sites(request.user).order_by("name"),
+            "geographic_locations": accessible_locations(request.user).order_by("name"),
             "role_choices": Location.ROLE_CHOICES,
+            "can_manage_places": can_manage_place_structure(request.user),
         },
     )
 
 
-def _stock_balance_data():
+def _stock_balance_data(user):
     balances = {}
-    for row in StockLocation.objects.values("item_id", "location_id", "quantity"):
+    for row in StockLocation.objects.filter(location__in=accessible_stock_places(user)).values("item_id", "location_id", "quantity"):
         balances.setdefault(str(row["item_id"]), {})[str(row["location_id"])] = row["quantity"]
     return balances
 
@@ -1862,7 +2007,7 @@ def _stock_balance_data():
 @role_required("Owner", "Warehouse", "Operations")
 def stock_transfer(request):
     items = InventoryItem.objects.all().order_by("name")
-    locations = Location.valid_stock_locations().select_related("parent", "parent__parent")
+    locations = Location.valid_stock_locations().filter(site__in=accessible_sites(request.user)).select_related("parent", "parent__parent")
     submission_key = request.POST.get("submission_key") if request.method == "POST" else uuid.uuid4().hex
     if request.method == "POST":
         try:
@@ -1873,6 +2018,8 @@ def stock_transfer(request):
             destination = get_object_or_404(
                 Location, pk=request.POST.get("destination")
             )
+            require_stock_place_access(request.user, source)
+            require_stock_place_access(request.user, destination)
             actual_scope = classify_transfer(source, destination)
             if request.POST.get("scope") and request.POST.get("scope") != actual_scope:
                 raise ValidationError(f"This movement is {actual_scope}. Check the selected locations.")
@@ -1906,7 +2053,7 @@ def stock_transfer(request):
         "inventory/transfer.html",
         {
             "items": items, "locations": locations,
-            "balances": _stock_balance_data(), "submission_key": submission_key,
+            "balances": _stock_balance_data(request.user), "submission_key": submission_key,
         },
     )
 
@@ -1914,7 +2061,7 @@ def stock_transfer(request):
 @role_required("Owner", "Warehouse", "Operations")
 def stock_adjust(request):
     items = InventoryItem.objects.all().order_by("name")
-    locations = Location.valid_stock_locations().select_related("parent", "parent__parent")
+    locations = Location.valid_stock_locations().filter(site__in=accessible_sites(request.user)).select_related("parent", "parent__parent")
     submission_key = request.POST.get("submission_key") if request.method == "POST" else uuid.uuid4().hex
     if request.method == "POST":
         try:
@@ -1922,6 +2069,7 @@ def stock_adjust(request):
                 raise ValidationError("Reload the form and try the adjustment again.")
             item = get_object_or_404(InventoryItem, pk=request.POST.get("item"))
             location = get_object_or_404(Location, pk=request.POST.get("location"))
+            require_stock_place_access(request.user, location)
             direction = request.POST.get("direction")  # "add" or "remove"
             if direction not in ("add", "remove"):
                 raise ValidationError("Choose add or remove.")
@@ -1960,7 +2108,7 @@ def stock_adjust(request):
         "inventory/adjust.html",
         {
             "items": items, "locations": locations,
-            "balances": _stock_balance_data(), "submission_key": submission_key,
+            "balances": _stock_balance_data(request.user), "submission_key": submission_key,
         },
     )
 
@@ -1971,11 +2119,12 @@ def stock_movements(request):
     movements_qs = StockMovement.objects.select_related(
         "item", "source", "destination", "user"
     )
+    movements_qs = scoped_stock_movements(request.user, movements_qs)
     movements = []
     item_balances = {}
     location_balances = {}
     current_totals = dict(
-        StockLocation.objects.values("item_id")
+        StockLocation.objects.filter(location__in=accessible_stock_places(request.user)).values("item_id")
         .annotate(total=Sum("quantity"))
         .values_list("item_id", "total")
     )
@@ -2084,6 +2233,7 @@ def stock_request_list(request):
         "destination", "destination__parent", "destination__parent__parent",
         "requested_by", "decided_by",
     )
+    requests_qs = scoped_stock_requests(request.user, requests_qs)
     q = request.GET.get("q", "").strip()
     if q:
         requests_qs = requests_qs.filter(
@@ -2101,13 +2251,14 @@ def stock_request_list(request):
 @role_required("Owner", "Sales", "Operations", "Warehouse")
 def stock_request_create(request):
     items = InventoryItem.objects.order_by("name")
-    get_main_store()
+    if has_all_site_access(request.user):
+        get_main_store()
     locations = list(
-        Location.valid_stock_locations()
+        Location.valid_stock_locations().filter(site__in=accessible_sites(request.user))
         .select_related("parent")
         .order_by("kind", "name")
     )
-    front_stores = Location.front_stores().select_related("site", "site__location").order_by("site__name")
+    front_stores = Location.front_stores().filter(site__in=accessible_sites(request.user)).select_related("site", "site__location").order_by("site__name")
     if request.method == "POST":
         try:
             item = get_object_or_404(InventoryItem, pk=request.POST.get("item"))
@@ -2116,6 +2267,7 @@ def stock_request_create(request):
             if qty <= 0:
                 raise ValidationError("Quantity must be > 0")
             source = _selected_stock_location(request.POST, "source")
+            require_stock_place_access(request.user, source)
             if request.POST.get("destination_mode", "front") != "front":
                 raise ValidationError("Stock requests can only replenish a front store. Use Warehouse Transfer for storage moves.")
             destination = Location.front_stores().filter(
@@ -2123,6 +2275,7 @@ def stock_request_create(request):
             ).first()
             if destination is None:
                 raise ValidationError("Select a front store at the source location.")
+            require_stock_place_access(request.user, destination)
             if request.POST.get("destination_site") and str(destination.site_id) != request.POST["destination_site"]:
                 raise ValidationError("Select the front store for the chosen destination site.")
             available = get_stock_quantity(item, source)
@@ -2151,15 +2304,15 @@ def stock_request_create(request):
         request, "inventory/requests/create.html",
         {"items": items, "locations": locations, "front_stores": front_stores,
          "stock_balances": {f"{balance.item_id}:{balance.location_id}": balance.quantity
-                            for balance in StockLocation.objects.filter(quantity__gt=0)},
-         "sites": Site.objects.select_related("location").order_by("name"),
-         "geographic_locations": BusinessLocation.objects.order_by("name")},
+                            for balance in StockLocation.objects.filter(quantity__gt=0, location__in=accessible_stock_places(request.user))},
+         "sites": accessible_sites(request.user).select_related("location").order_by("name"),
+         "geographic_locations": accessible_locations(request.user).order_by("name")},
     )
 
 
 @role_required("Owner", "Warehouse")
 def stock_request_decide(request, pk):
-    req = get_object_or_404(StockRequest, pk=pk)
+    req = get_object_or_404(scoped_stock_requests(request.user, StockRequest.objects.all()), pk=pk)
     action = request.POST.get("action")
     if req.status != StockRequest.STATUS_PENDING:
         messages.error(request, "Only pending requests can be decided.")
@@ -2180,7 +2333,7 @@ def stock_request_decide(request, pk):
 
 @role_required("Owner", "Warehouse")
 def stock_request_fulfill(request, pk):
-    req = get_object_or_404(StockRequest, pk=pk)
+    req = get_object_or_404(scoped_stock_requests(request.user, StockRequest.objects.all()), pk=pk)
     try:
         fulfill_stock_request(
             req, user=request.user if request.user.is_authenticated else None
@@ -2193,7 +2346,7 @@ def stock_request_fulfill(request, pk):
 
 @role_required("Owner", "Sales", "Operations", "Warehouse")
 def stock_request_cancel(request, pk):
-    req = get_object_or_404(StockRequest, pk=pk)
+    req = get_object_or_404(scoped_stock_requests(request.user, StockRequest.objects.all()), pk=pk)
     if req.status not in (StockRequest.STATUS_PENDING, StockRequest.STATUS_APPROVED):
         messages.error(request, "Only pending/approved requests can be cancelled.")
     else:

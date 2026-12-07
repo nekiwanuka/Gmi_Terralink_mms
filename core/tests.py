@@ -478,6 +478,155 @@ class StockHierarchyTests(TestCase):
         self.assertEqual(get_stock_quantity(self.item, self.front), 7)
         self.assertEqual(get_location_stock_quantity(self.item, self.warehouse), 0)
 
+    def test_site_assignment_filters_sales_and_blocks_direct_writes(self):
+        other_site = Site.objects.create(name="West Branch", code="WES", location=self.area)
+        other_front = Location.objects.create(
+            name="West Front", code="KAM-WES-F01", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=other_site,
+        )
+        buyer = Client.objects.create(name="Scope Buyer", phone="234")
+        own_order = SalesOrder.objects.create(code="SO-SCOPE-OWN", client=buyer, front_store=self.front)
+        other_order = SalesOrder.objects.create(code="SO-SCOPE-OTHER", client=buyer, front_store=other_front)
+        own_invoice = Invoice.objects.create(code="INV-SCOPE-OWN", sales_order=own_order, client=buyer,
+                                             total_amount=Decimal("5"), balance=Decimal("5"))
+        other_invoice = Invoice.objects.create(code="INV-SCOPE-OTHER", sales_order=other_order, client=buyer,
+                                               total_amount=Decimal("9"), balance=Decimal("9"))
+        other_quote = Quotation.objects.create(code="QT-SCOPE-OTHER", client=buyer,
+                                               site=other_site, front_store=other_front)
+        user = get_user_model().objects.create_user(username="branch-sales", password="pass")
+        user.profile.role = UserProfile.ROLE_GENERAL_MANAGER
+        user.profile.access_all_sites = False
+        user.profile.save(update_fields=["role", "access_all_sites"])
+        user.profile.allowed_sites.add(self.site)
+        self.client.force_login(user)
+
+        pos = self.client.get("/sales/new/")
+        self.assertContains(pos, self.site.name)
+        self.assertNotContains(pos, other_site.name)
+        self.assertEqual(self.client.get(f"/sales/{own_order.pk}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/sales/{other_order.pk}/").status_code, 404)
+        self.assertEqual(self.client.get(f"/quotations/{other_quote.pk}/").status_code, 404)
+        self.assertEqual(self.client.get(f"/documents/invoice/{other_invoice.pk}/").status_code, 404)
+        self.assertEqual(list(self.client.get("/billing/").context["invoices"]), [own_invoice])
+        self.assertEqual(self.client.get("/api/sales-orders/").status_code, 403)
+        rejected = self.client.post("/sales/new/", {
+            "site": other_site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "order", "line_0_item": self.item.pk,
+            "line_0_qty": 1, "line_0_price": "10",
+        })
+        self.assertContains(rejected, "Select a valid site")
+        self.assertEqual(SalesOrder.objects.count(), 2)
+        dashboard = self.client.get("/")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(list(dashboard.context["recent_orders"]), [own_order])
+        self.assertEqual(self.client.get("/reports/").status_code, 403)
+
+    def test_location_assignment_includes_sites_and_guards_stock_routes(self):
+        other_area = BusinessLocation.objects.create(name="Mbale", code="MBA")
+        other_site = Site.objects.create(name="Mbale Branch", code="MBL", location=other_area)
+        other_wh = Location.objects.create(
+            name="Mbale WH", code="MBA-MBL-W01", kind=Location.KIND_WAREHOUSE,
+            site=other_site,
+        )
+        user = get_user_model().objects.create_user(username="kampala-warehouse", password="pass")
+        user.profile.role = UserProfile.ROLE_WAREHOUSE
+        user.profile.access_all_sites = False
+        user.profile.save(update_fields=["role", "access_all_sites"])
+        user.profile.allowed_locations.add(self.area)
+        self.client.force_login(user)
+        self.assertContains(self.client.get("/inventory/locations/"), self.site.name)
+        self.assertNotContains(self.client.get("/inventory/locations/"), other_site.name)
+        self.assertEqual(self.client.post("/inventory/locations/", {
+            "action": "site", "name": "Forbidden", "code": "FOR",
+            "geographic_location": self.area.pk,
+        }).status_code, 403)
+        rejected = self.client.post("/inventory/transfer/", {
+            "submission_key": uuid.uuid4().hex, "item": self.item.pk,
+            "source": self.warehouse.pk, "destination": other_wh.pk,
+            "quantity": 1, "note": "outside scope",
+        })
+        self.assertEqual(rejected.status_code, 403)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_pos_handover_uses_site_stock_and_cash_change(self):
+        other_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)
+        other_front = Location.objects.create(
+            name="East Front", code="KAM-EAS-F01", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=other_site,
+        )
+        record_stock_movement(kind="Purchase", item=self.item, quantity=10,
+                              destination=self.front)
+        page = self.client.get("/sales/new/")
+        self.assertEqual(page.context["site_stock"][str(self.site.pk)][str(self.item.pk)], 10)
+        self.assertEqual(page.context["site_stock"][str(other_site.pk)][str(self.item.pk)], 0)
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "payment_method": "Cash", "deposit": "25.00",
+            "line_0_item": self.item.pk, "line_0_qty": 2, "line_0_price": "10.00",
+        }
+        response = self.client.post("/sales/new/", payload, follow=True)
+        self.assertContains(response, "Change due: 5.00")
+        order = SalesOrder.objects.get(pos_submission_key=payload["submission_key"])
+        self.assertEqual(order.status, SalesOrder.STATUS_DELIVERED)
+        self.assertEqual(order.front_store_id, self.front.pk)
+        self.assertEqual(order.invoice.payments.get().amount, Decimal("20.00"))
+        self.assertEqual(get_stock_quantity(self.item, self.front), 8)
+        self.client.post("/sales/new/", payload)
+        self.assertEqual(SalesOrder.objects.filter(pos_submission_key=payload["submission_key"]).count(), 1)
+        self.assertEqual(get_stock_quantity(self.item, self.front), 8)
+        denied = self.client.post("/sales/new/", {
+            **payload, "submission_key": uuid.uuid4().hex,
+            "site": other_site.pk,
+        })
+        self.assertContains(denied, "Only 0")
+        self.assertEqual(get_stock_quantity(self.item, other_front), 0)
+
+    def test_pos_reserved_and_duplicate_lines_cannot_oversell(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=8,
+                              destination=self.front)
+        buyer = Client.objects.create(name="Reserved Buyer", phone="123")
+        create_sales_order_with_invoice(
+            client=buyer, estimated_delivery_date=None, allow_override=False,
+            lines=[{"item": self.item, "quantity": 5, "unit_price": Decimal("10.00")}],
+            front_store=self.front,
+        )
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "deposit": "0",
+            "line_0_item": self.item.pk, "line_0_qty": 2, "line_0_price": "10.00",
+            "line_1_item": self.item.pk, "line_1_qty": 2, "line_1_price": "10.00",
+        }
+        response = self.client.post("/sales/new/", payload)
+        self.assertContains(response, "Only 3")
+        self.assertEqual(len(response.context["initial_lines"]), 2)
+        self.assertEqual(SalesOrder.objects.count(), 1)
+        payload["sale_action"] = "order"
+        self.client.post("/sales/new/", payload)
+        order = SalesOrder.objects.get(pos_submission_key=payload["submission_key"])
+        self.assertEqual(order.status, SalesOrder.STATUS_AWAITING)
+        self.assertEqual(order.lines.count(), 1)
+        self.assertEqual(order.lines.get().quantity, 4)
+        self.assertEqual(get_stock_quantity(self.item, self.front), 8)
+
+    def test_pos_electronic_payment_requires_reference_and_keeps_cart(self):
+        record_stock_movement(kind="Purchase", item=self.item, quantity=3,
+                              destination=self.front)
+        payload = {
+            "site": self.site.pk, "submission_key": uuid.uuid4().hex,
+            "sale_action": "handover", "payment_method": Payment.MODE_MOBILE,
+            "deposit": "10", "line_0_item": self.item.pk,
+            "line_0_qty": 1, "line_0_price": "10",
+        }
+        rejected = self.client.post("/sales/new/", payload)
+        self.assertContains(rejected, "Enter the transaction ID")
+        self.assertContains(rejected, 'name="deposit" id="deposit" value="10"')
+        self.assertFalse(SalesOrder.objects.exists())
+        accepted = self.client.post("/sales/new/", {**payload, "transaction_id": "MM-123"})
+        self.assertEqual(accepted.status_code, 302)
+        order = SalesOrder.objects.get()
+        self.assertEqual(order.invoice.payments.get().transaction_id, "MM-123")
+        self.assertEqual(get_stock_quantity(self.item, self.front), 2)
+
     def test_each_site_has_its_own_front_store_and_quote_stock(self):
         east_site = Site.objects.create(name="East Yard", code="EAS", location=self.area)
         east_front = Location.objects.create(
@@ -744,6 +893,40 @@ class UserPermissionManagementTests(TestCase):
         self.superuser = self.User.objects.create_superuser(
             username="owner", password="pass"
         )
+
+    def test_owner_assigns_location_or_site_scope(self):
+        area = BusinessLocation.objects.create(name="Kampala", code="KAM")
+        site = Site.objects.create(name="Central", code="CEN", location=area)
+        other_area = BusinessLocation.objects.create(name="Mbale", code="MBA")
+        other_site = Site.objects.create(name="Mbale Branch", code="MBL", location=other_area)
+        self.client.force_login(self.superuser)
+        response = self.client.post("/settings/", {
+            "action": "create_user", "username": "site-clerk",
+            "password": "secret123", "password_confirm": "secret123",
+            "role": UserProfile.ROLE_SALES, "is_active": "on",
+            "access_scope": "selected", "allowed_sites": [site.pk],
+        })
+        self.assertRedirects(response, "/settings/")
+        clerk = self.User.objects.get(username="site-clerk")
+        self.assertFalse(clerk.profile.access_all_sites)
+        self.assertEqual(list(clerk.profile.allowed_sites.all()), [site])
+        from .site_access import accessible_sites
+        self.assertEqual(list(accessible_sites(clerk)), [site])
+        self.client.post("/settings/", {
+            "action": "update_user", "user_id": clerk.pk,
+            "role": UserProfile.ROLE_SALES, "is_active": "on",
+            "access_scope": "selected", "allowed_locations": [area.pk],
+        })
+        self.assertEqual(list(accessible_sites(clerk)), [site])
+        self.assertNotIn(other_site, accessible_sites(clerk))
+        invalid = self.client.post("/settings/", {
+            "action": "update_user", "user_id": clerk.pk,
+            "role": UserProfile.ROLE_SALES,
+            "access_scope": "selected", "allowed_sites": [99999],
+        }, follow=True)
+        self.assertContains(invalid, "Select valid locations and sites")
+        clerk.refresh_from_db()
+        self.assertFalse(clerk.profile.access_all_sites)
 
     def test_superuser_creates_user_with_selected_role_permissions(self):
         self.client.force_login(self.superuser)

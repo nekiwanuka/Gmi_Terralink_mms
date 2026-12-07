@@ -13,6 +13,9 @@
     <a href="/sales/new/" class="btn btn-secondary btn-sm">{% trans "Open POS" %}</a>
   </div>
 </div>
+{% if scoped_dashboard %}
+<p class="muted">{% trans "Showing assigned-site stock, sales, invoices, and requests only. Company-wide reports and purchase-order totals are not included." %}</p>
+{% endif %}
 
 <div class="kpis">
   <article>
@@ -43,17 +46,17 @@
     <p style="font-size:.78rem;opacity:.8">{% trans "Outstanding" %}</p>
     <h3>{{ currency_code }} {{ outstanding|floatformat:0 }}</h3>
   </article>
-  <article>
+  {% if not scoped_dashboard %}<article>
     <p style="font-size:.78rem;opacity:.8">{% trans "Supplier Dues" %}</p>
     <h3>{{ currency_code }} {{ supplier_dues|floatformat:0 }}</h3>
-  </article>
+  </article>{% endif %}
 </div>
 
 <div class="grid" style="margin-top:16px">
-  <div class="panel">
+  {% if not scoped_dashboard %}<div class="panel">
     <h3>{% trans "Alerts" %}</h3>
     <ul>{% for a in alerts %}<li>{{ a }}</li>{% endfor %}</ul>
-  </div>
+  </div>{% endif %}
   <div class="panel">
     <h3>{% trans "Fast-Moving Products" %}</h3>
     <table>
@@ -82,7 +85,7 @@
       </tbody>
     </table>
   </div>
-  <div class="panel">
+  {% if not scoped_dashboard %}<div class="panel">
     <h3>{% trans "Recent Purchase Orders" %}</h3>
     <table>
       <thead><tr><th>{% trans "Code" %}</th><th>{% trans "Supplier" %}</th><th>{% trans "Status" %}</th></tr></thead>
@@ -97,6 +100,6 @@
         {% endfor %}
       </tbody>
     </table>
-  </div>
+  </div>{% endif %}
 </div>
 {% endblock %}

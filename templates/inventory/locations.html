@@ -6,16 +6,19 @@
 <p class="muted" title="The code contains the full hierarchy, for example KAM-CEN-W01-S01-H01.">{% trans "Location → Site → Warehouse → Partition store → Shelf. Each site has its own front store." %}</p>
 <div class="panel">
   <h3>{% trans "1. Locations" %}</h3>
+  {% if can_manage_places %}
   <form method="post" class="form-row">{% csrf_token %}<input type="hidden" name="action" value="geographic_location" />
     <div><label class="form-label" title="City or trading area, for example Kampala">{% trans "Location name" %}</label><input name="name" required placeholder="Kampala" /></div>
     <div><label class="form-label" title="Unique three-letter prefix for paths">{% trans "Code" %}</label><input name="code" required minlength="3" maxlength="3" pattern="[A-Za-z]{3}" placeholder="KAM" /></div>
     <div><button class="btn btn-primary" type="submit">{% trans "Add Location" %}</button></div>
   </form>
+  {% endif %}
   <p class="muted">{% for area in geographic_locations %}{{ area.code }} — {{ area.name }}{% if not forloop.last %} · {% endif %}{% empty %}{% trans "Add a location first." %}{% endfor %}</p>
 </div>
 <div class="panel">
   <h3>{% trans "2. Sites" %}</h3>
   <p class="muted" title="Each site is a branch, yard, or compound within a location.">{% trans "A location may contain several sites; each site may contain several warehouses." %}</p>
+  {% if can_manage_places %}
   <form method="post" class="form-row">{% csrf_token %}<input type="hidden" name="action" value="site" />
     <div><label class="form-label">{% trans "Location" %}</label><select name="geographic_location" required><option value="">{% trans "Select location" %}</option>{% for area in geographic_locations %}<option value="{{ area.pk }}">{{ area }}</option>{% endfor %}</select></div>
     <div><label class="form-label">{% trans "Site name" %}</label><input name="name" required placeholder="Central Branch" /></div>
@@ -27,10 +30,14 @@
     <div><label class="form-label">{% trans "Code" %}</label><input name="code" value="{{ site.code }}" required minlength="3" maxlength="3" pattern="[A-Za-z]{3}" /></div>
     <div><button class="btn btn-secondary btn-sm" type="submit">{% trans "Update site" %}</button></div>
   </form>{% endfor %}
+  {% else %}
+  <p class="muted">{% for site in sites %}{{ site.location.name }} / {{ site.name }}{% if not forloop.last %} · {% endif %}{% empty %}{% trans "No sites assigned." %}{% endfor %}</p>
+  {% endif %}
 </div>
 <div class="panel">
   <h3>{% trans "3. Warehouses, partition stores and shelves" %}</h3>
   <p class="muted" title="The generated code identifies every level without repeating the path. A partition store is an internal part of a warehouse.">{% trans "Choose location, then site. Codes are generated automatically. Each site has its own front store." %}</p>
+  {% if can_manage_places %}
   <form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.5rem;align-items:end">{% csrf_token %}
     <div class="form-group"><label>{% trans "Location" %}</label><select name="geographic_location" id="location-area" required><option value="">{% trans "Select location" %}</option>{% for area in geographic_locations %}<option value="{{ area.pk }}">{{ area }}</option>{% endfor %}</select></div>
     <div class="form-group" id="site-wrap"><label>{% trans "Site" %}</label><select name="site" id="location-site"><option value="">{% trans "Select site" %}</option>{% for site in sites %}<option value="{{ site.pk }}" data-area="{{ site.location_id }}">{{ site.code }} — {{ site.name }}</option>{% endfor %}</select></div>
@@ -40,14 +47,16 @@
     <div class="form-group"><label title="Choose the warehouse for a partition store, or partition store for a shelf">{% trans "Parent" %}</label><select name="parent" id="location-parent"><option value="">— {% trans "None" %} —</option>{% for loc in locations %}<option value="{{ loc.pk }}" data-kind="{{ loc.kind }}" data-area="{{ loc.geographic_location_id }}" data-site="{{ loc.site_id|default:'' }}">{{ loc.path }}</option>{% endfor %}</select></div>
     <button class="btn btn-primary" type="submit">{% trans "Add stock place" %}</button>
   </form>
+  {% endif %}
 </div>
 <div class="panel"><table><thead><tr><th>{% trans "Code" %}</th><th>{% trans "Site" %}</th><th>{% trans "Name" %}</th><th>{% trans "Type" %}</th></tr></thead><tbody>
-  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td>{{ loc.site.name }}</td><td><form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form></td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td></tr>
+  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td>{{ loc.site.name }}</td><td>{% if can_manage_places %}<form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form>{% else %}{{ loc.name }}{% endif %}</td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td></tr>
   {% empty %}<tr><td colspan="4" style="text-align:center;padding:20px">{% trans "No stock places yet." %}</td></tr>{% endfor %}
 </tbody></table></div>
 <script>
 (() => {
   const area = document.getElementById('location-area');
+  if (!area) return;
   const site = document.getElementById('location-site');
   const siteWrap = document.getElementById('site-wrap');
   const kind = document.getElementById('location-kind');

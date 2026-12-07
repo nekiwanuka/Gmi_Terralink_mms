@@ -3,6 +3,7 @@ from django.utils.translation import get_language
 
 from .access import get_user_primary_role, user_effective_roles
 from .models import BusinessProfile
+from .site_access import has_all_site_access
 
 
 def gmi_context(request):
@@ -33,6 +34,7 @@ def gmi_context(request):
         "sidebar_ink": sidebar_ink,
         "user_role": user_role,
         "user_roles": user_roles,
+        "all_site_access": has_all_site_access(request.user),
         "currency_code": currency_code,
         "currency_choices": BusinessProfile.CURRENCY_CHOICES,
         "current_language": get_language(),

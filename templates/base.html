@@ -81,10 +81,12 @@
     {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Finance" in user_roles %}
     <span class="nav-section">{% trans "Billing" %}</span>
     <a href="/billing/" {% if '/billing/' in request.path and 'expenses' not in request.path %}class="active"{% endif %}>{% trans "Invoices & Receipts" %}</a>
+    {% if all_site_access %}
     <a href="/billing/expenses/" {% if 'expenses' in request.path %}class="active"{% endif %}>{% trans "Expenses" %}</a>
     {% endif %}
+    {% endif %}
 
-    {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Store Manager" in user_roles %}
+    {% if all_site_access and "Owner" in user_roles or all_site_access and "Admin" in user_roles or all_site_access and "General Manager" in user_roles or all_site_access and "Store Manager" in user_roles %}
     <span class="nav-section">{% trans "Reports" %}</span>
     <a href="/reports/" {% if '/reports/' in request.path %}class="active"{% endif %}>{% trans "Reports & Analytics" %}</a>
     {% endif %}
@@ -114,12 +116,12 @@
     <a href="/contacts/suppliers/" {% if 'contacts/suppliers' in request.path %}class="active"{% endif %}>{% trans "Suppliers" %}</a>
     {% endif %}
 
-    {% if "Owner" in user_roles or "Operations" in user_roles %}
+    {% if all_site_access and "Owner" in user_roles or all_site_access and "Operations" in user_roles %}
     <span class="nav-section">{% trans "Mining" %}</span>
     <a href="/mining/" {% if '/mining/' in request.path %}class="active"{% endif %}>{% trans "Production" %}</a>
     {% endif %}
 
-    {% if "Owner" in user_roles or "Finance" in user_roles or "Operations" in user_roles %}
+    {% if all_site_access and "Owner" in user_roles or all_site_access and "Finance" in user_roles or all_site_access and "Operations" in user_roles %}
     <span class="nav-section">{% trans "Payroll" %}</span>
     <a href="/payroll/" {% if '/payroll/' in request.path %}class="active"{% endif %}>{% trans "Role Pay" %}</a>
     {% endif %}
