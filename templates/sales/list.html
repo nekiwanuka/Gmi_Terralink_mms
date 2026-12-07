@@ -30,7 +30,7 @@
     {% for o in orders %}
     <tr>
       <td><a href="/sales/{{ o.pk }}/">{{ o.code }}</a></td>
-      <td>{{ o.client.name }}</td>
+      <td>{{ o.client }}</td>
       <td>
         <span class="badge {% if o.status == 'Delivered' %}badge-green{% elif o.status == 'Pending' %}badge-grey{% else %}badge-yellow{% endif %}">
           {% trans o.status %}

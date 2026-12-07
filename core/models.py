@@ -40,13 +40,10 @@ class BusinessProfile(models.Model):
     ]
 
     business_name = models.CharField(max_length=200, default="Your Business")
-    business_address = models.TextField(
-        default="Hamdeen Lwanga Close, Mitala Road\n"
-        "Lower Residence, Plot 10/12, Muyenga, Kampala"
-    )
-    business_phone = models.CharField(max_length=40, default="+256 768 049 940")
-    business_email = models.EmailField(default="gmiterralinkinfo@gmail.com")
-    business_website = models.CharField(max_length=120, default="www.gmi-terralink.com")
+    business_address = models.TextField(blank=True, default="")
+    business_phone = models.CharField(max_length=40, blank=True, default="")
+    business_email = models.EmailField(blank=True, default="")
+    business_website = models.CharField(max_length=120, blank=True, default="")
     currency_code = models.CharField(
         max_length=3, choices=CURRENCY_CHOICES, default=CURRENCY_UGX
     )
@@ -96,11 +93,68 @@ class Supplier(TimeStampedModel):
         return self.name
 
 
+class ClientCompany(TimeStampedModel):
+    name = models.CharField(max_length=200)
+    name_key = models.CharField(max_length=200, unique=True, editable=False)
+
+    def save(self, *args, **kwargs):
+        self.name = " ".join(self.name.split())
+        self.name_key = self.name.casefold()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
 class Client(TimeStampedModel):
+    TYPE_INDIVIDUAL = "Individual"
+    TYPE_COMPANY = "Company"
+    TYPE_CHOICES = [(TYPE_INDIVIDUAL, _("Individual")), (TYPE_COMPANY, _("Company"))]
+    client_type = models.CharField(max_length=12, choices=TYPE_CHOICES, default=TYPE_INDIVIDUAL)
+    company = models.ForeignKey(ClientCompany, null=True, blank=True, on_delete=models.PROTECT, related_name="contacts")
+    contact_person = models.CharField(max_length=200, blank=True)
+    designation = models.CharField(max_length=120, blank=True)
     name = models.CharField(max_length=200)
     phone = models.CharField(max_length=40)
-    email = models.EmailField()
+    email = models.EmailField(blank=True)
     credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        others = Client.objects.exclude(pk=self.pk) if self.pk else Client.objects.all()
+        if self.client_type == self.TYPE_COMPANY:
+            if not self.contact_person.strip():
+                errors["contact_person"] = _("Enter the contact person's name.")
+            if not self.designation.strip():
+                errors["designation"] = _("Enter the contact person's designation.")
+            if self.company_id and self.contact_person and any(
+                other.contact_person.strip().casefold() == self.contact_person.strip().casefold()
+                for other in others.filter(client_type=self.TYPE_COMPANY, company_id=self.company_id)
+            ):
+                errors["contact_person"] = _("This contact already has an account at this company.")
+        elif self.client_type == self.TYPE_INDIVIDUAL:
+            if any(other.name.strip().casefold() == self.name.strip().casefold()
+                   and other.phone.strip() == self.phone.strip()
+                   for other in others.filter(client_type=self.TYPE_INDIVIDUAL)):
+                errors["name"] = _("An individual with this name and phone already exists.")
+        if self.email and self.email.casefold() != "walkin@example.com" and any(
+            other.email.strip().casefold() == self.email.strip().casefold()
+            and not (
+                self.client_type == self.TYPE_COMPANY
+                and other.client_type == self.TYPE_COMPANY
+                and self.company_id and self.company_id == other.company_id
+            )
+            for other in others.exclude(email="")
+        ):
+            errors["email"] = _("This email is already used by another client.")
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.client_type == self.TYPE_COMPANY and self.company_id:
+            self.name = self.company.name
+        super().save(*args, **kwargs)
 
     def outstanding_balance(self):
         return Invoice.objects.filter(client=self).aggregate(
@@ -108,6 +162,8 @@ class Client(TimeStampedModel):
         ).get("total") or Decimal("0")
 
     def __str__(self):
+        if self.client_type == self.TYPE_COMPANY and self.contact_person:
+            return f"{self.name} — {self.contact_person}"
         return self.name
 
 

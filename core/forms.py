@@ -6,6 +6,7 @@ from .models import (
     Brand,
     Category,
     Client,
+    ClientCompany,
     Expense,
     InventoryItem,
     Location,
@@ -37,9 +38,83 @@ class SupplierForm(_StyledMixin, forms.ModelForm):
 
 
 class ClientForm(_StyledMixin, forms.ModelForm):
+    new_company = forms.CharField(max_length=200, required=False, label=_("New company"))
+
     class Meta:
         model = Client
-        fields = ["name", "phone", "email", "credit_limit"]
+        fields = ["client_type", "company", "new_company", "name", "contact_person", "designation", "phone", "email", "credit_limit"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["name"].required = False
+        self.fields["company"].queryset = ClientCompany.objects.order_by("name")
+        self.fields["company"].empty_label = _("Select an existing company")
+
+    def clean(self):
+        data = super().clean()
+        kind = data.get("client_type")
+        name = " ".join((data.get("name") or "").split())
+        contact = " ".join((data.get("contact_person") or "").split())
+        new_company = " ".join((data.get("new_company") or "").split())
+        company = data.get("company")
+        others = Client.objects.exclude(pk=self.instance.pk) if self.instance.pk else Client.objects.all()
+        if kind == Client.TYPE_COMPANY:
+            if company and new_company:
+                self.add_error("new_company", _("Select a company or enter a new one, not both."))
+            if not company and not new_company:
+                self.add_error("company", _("Select or enter a company."))
+            if not contact:
+                self.add_error("contact_person", _("Enter the contact person's name."))
+            if not data.get("designation", "").strip():
+                self.add_error("designation", _("Enter the contact person's designation."))
+            company_key = (company.name if company else new_company).casefold()
+            if new_company and ClientCompany.objects.filter(name_key=company_key).exists():
+                self.add_error("new_company", _("This company already exists. Select it from the list."))
+            if company and contact and any(
+                c.contact_person.strip().casefold() == contact.casefold()
+                for c in others.filter(client_type=Client.TYPE_COMPANY, company=company)
+            ):
+                self.add_error("contact_person", _("This contact already has an account at this company."))
+            data["name"] = company.name if company else new_company
+            data["contact_person"] = contact
+        elif kind == Client.TYPE_INDIVIDUAL:
+            if not name:
+                self.add_error("name", _("Enter the individual's name."))
+            if name and data.get("phone") and any(
+                c.name.strip().casefold() == name.casefold()
+                and c.phone.strip() == data["phone"].strip()
+                for c in others.filter(client_type=Client.TYPE_INDIVIDUAL)
+            ):
+                self.add_error("name", _("An individual with this name and phone already exists."))
+            data["name"] = name
+            data["company"] = None
+            data["contact_person"] = ""
+            data["designation"] = ""
+        email = (data.get("email") or "").strip().casefold()
+        if email and email != "walkin@example.com" and any(
+            c.email.strip().casefold() == email
+            and not (kind == Client.TYPE_COMPANY and company and c.company_id == company.pk)
+            for c in others.exclude(email="")
+        ):
+            self.add_error("email", _("This email is already used by another client."))
+        data["new_company"] = new_company
+        return data
+
+    @transaction.atomic
+    def save(self, commit=True):
+        client = super().save(commit=False)
+        if client.client_type == Client.TYPE_COMPANY:
+            if self.cleaned_data["new_company"]:
+                company = ClientCompany(name=self.cleaned_data["new_company"])
+                if commit:
+                    company.save()
+                client.company = company
+            client.name = client.company.name
+        else:
+            client.company = None
+        if commit:
+            client.save()
+        return client
 
 
 class InventoryItemForm(_StyledMixin, forms.ModelForm):

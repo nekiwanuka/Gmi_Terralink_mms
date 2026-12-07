@@ -14,7 +14,7 @@
   <div class="panel">
     <h3>{% trans "Details" %}</h3>
     <table>
-      <tr><th>{% trans "Client" %}</th><td>{{ quote.client.name }}</td></tr>
+      <tr><th>{% trans "Client" %}</th><td>{{ quote.client }}</td></tr>
       {% if quote.site %}<tr><th>{% trans "Selling site" %}</th><td>{{ quote.site.location.name }} / {{ quote.site.name }}</td></tr>
       <tr><th>{% trans "Front store" %}</th><td>{{ quote.front_store.code }} — {{ quote.front_store.name }}</td></tr>{% endif %}
       <tr><th>{% trans "Quote Date" %}</th><td>{{ quote.quote_date|date:"Y-m-d" }}</td></tr>

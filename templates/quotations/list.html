@@ -36,7 +36,7 @@
     {% for q in quotes %}
     <tr>
       <td><a href="/quotations/{{ q.pk }}/">{{ q.code }}</a></td>
-      <td>{{ q.client.name }}</td>
+      <td>{{ q.client }}</td>
       <td>{% if q.site %}{{ q.site.name }}{% else %}—{% endif %}</td>
       <td>{{ q.quote_date|date:"Y-m-d" }}</td>
       <td>{{ q.valid_until|default:"—" }}</td>

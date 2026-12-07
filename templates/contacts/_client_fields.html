@@ -1,0 +1,39 @@
+{% load i18n %}
+{{ form.non_field_errors }}
+<div class="form-row">
+  <div><label class="form-label" for="id_client_type">{% trans "Client type" %}</label>{{ form.client_type }}{{ form.client_type.errors }}</div>
+  <div data-client-individual><label class="form-label" for="id_name">{% trans "Individual's name" %}</label>{{ form.name }}{{ form.name.errors }}</div>
+</div>
+<div class="form-row" data-client-company>
+  <div><label class="form-label" for="id_company">{% trans "Existing company" %}</label>{{ form.company }}{{ form.company.errors }}</div>
+  <div><label class="form-label" for="id_new_company">{% trans "Or add a new company" %}</label>{{ form.new_company }}{{ form.new_company.errors }}</div>
+</div>
+<div class="form-row" data-client-company>
+  <div><label class="form-label" for="id_contact_person">{% trans "Contact person" %}</label>{{ form.contact_person }}{{ form.contact_person.errors }}</div>
+  <div><label class="form-label" for="id_designation">{% trans "Designation / job title" %}</label>{{ form.designation }}{{ form.designation.errors }}</div>
+</div>
+<div class="form-row">
+  <div><label class="form-label" for="id_phone">{% trans "Phone" %}</label>{{ form.phone }}{{ form.phone.errors }}</div>
+  <div><label class="form-label" for="id_email">{% trans "Email" %}</label>{{ form.email }}{{ form.email.errors }}</div>
+</div>
+<div class="form-row">
+  <div><label class="form-label" for="id_credit_limit">{% trans "Credit Limit" %} ({{ currency_code }})</label>{{ form.credit_limit }}{{ form.credit_limit.errors }}</div>
+</div>
+<script>
+  (() => {
+    const type = document.getElementById('id_client_type');
+    const individual = document.getElementById('id_name');
+    const contact = document.getElementById('id_contact_person');
+    const designation = document.getElementById('id_designation');
+    function toggleClientType() {
+      const isCompany = type.value === 'Company';
+      document.querySelectorAll('[data-client-company]').forEach(el => el.style.display = isCompany ? '' : 'none');
+      document.querySelectorAll('[data-client-individual]').forEach(el => el.style.display = isCompany ? 'none' : '');
+      individual.required = !isCompany;
+      contact.required = isCompany;
+      designation.required = isCompany;
+    }
+    type.addEventListener('change', toggleClientType);
+    toggleClientType();
+  })();
+</script>

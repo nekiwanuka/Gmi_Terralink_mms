@@ -7,6 +7,7 @@ from .models import (
     Brand,
     Category,
     Client,
+    ClientCompany,
     Expense,
     InventoryItem,
     Invoice,
@@ -107,12 +108,19 @@ class SupplierAdmin(ReadOnlyTimestampsMixin, admin.ModelAdmin):
 
 @admin.register(Client)
 class ClientAdmin(ReadOnlyTimestampsMixin, admin.ModelAdmin):
-    list_display = ("name", "phone", "email", "credit_limit", "outstanding_amount")
-    search_fields = ("name", "phone", "email")
+    list_display = ("name", "client_type", "contact_person", "designation", "phone", "email", "credit_limit", "outstanding_amount")
+    list_filter = ("client_type",)
+    search_fields = ("name", "contact_person", "designation", "phone", "email")
 
     @admin.display(description="Outstanding")
     def outstanding_amount(self, obj):
         return obj.outstanding_balance()
+
+
+@admin.register(ClientCompany)
+class ClientCompanyAdmin(ReadOnlyTimestampsMixin, admin.ModelAdmin):
+    list_display = ("name", "created_at")
+    search_fields = ("name",)
 
 
 @admin.register(Category)

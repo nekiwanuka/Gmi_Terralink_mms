@@ -31,6 +31,23 @@ class SupplierSerializer(serializers.ModelSerializer):
 class ClientSerializer(serializers.ModelSerializer):
     outstanding_balance = serializers.SerializerMethodField()
 
+    def validate(self, attrs):
+        instance = Client(pk=self.instance.pk) if self.instance else Client()
+        if self.instance:
+            for field in ("name", "phone", "email", "credit_limit", "client_type", "company", "contact_person", "designation"):
+                setattr(instance, field, getattr(self.instance, field))
+        for field, value in attrs.items():
+            setattr(instance, field, value)
+        if instance.client_type == Client.TYPE_COMPANY and not instance.company_id:
+            raise serializers.ValidationError({"company": "Select a company for this contact."})
+        if instance.client_type == Client.TYPE_COMPANY and instance.company_id:
+            instance.name = instance.company.name
+        try:
+            instance.full_clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages) from exc
+        return attrs
+
     def get_outstanding_balance(self, obj):
         return obj.outstanding_balance()
 

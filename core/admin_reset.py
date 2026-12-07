@@ -25,7 +25,7 @@ MAX_PASSWORD_FAILURES = 3
 RESET_MODEL_NAMES = (
     "StockRequest", "StockMovement", "Quotation", "SalesOrder",
     "PurchaseOrder", "InventoryItem", "Location", "Site",
-    "BusinessLocation", "Category", "Brand", "Client", "Supplier",
+    "BusinessLocation", "Category", "Brand", "Client", "ClientCompany", "Supplier",
     "Expense", "PayrollEntry", "MiningEntry", "NoticeTask", "ActionRequest",
 )
 CASCADE_DELETED = {

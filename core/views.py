@@ -1508,9 +1508,11 @@ def contacts_clients(request):
             "form": form,
             "clients": Client.objects.filter(
                 Q(name__icontains=request.GET.get("q", ""))
+                | Q(contact_person__icontains=request.GET.get("q", ""))
+                | Q(designation__icontains=request.GET.get("q", ""))
                 | Q(phone__icontains=request.GET.get("q", ""))
                 | Q(email__icontains=request.GET.get("q", ""))
-            ).order_by("name"),
+            ).select_related("company").order_by("name", "contact_person"),
         },
     )
 

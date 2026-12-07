@@ -9,13 +9,14 @@ from django.test import TestCase
 from django.utils import timezone
 
 from .access import set_user_role_permissions, user_effective_roles
-from .forms import InventoryItemForm, PurchaseOrderStatusForm
+from .forms import ClientForm, InventoryItemForm, PurchaseOrderStatusForm
 from .models import (
     Brand,
     BusinessLocation,
     BusinessProfile,
     Category,
     Client,
+    ClientCompany,
     InventoryItem,
     Invoice,
     Location,
@@ -42,6 +43,115 @@ from .models import (
     split_purchase_order_line,
     update_purchase_order_split_quantity,
 )
+
+
+class ClientContactTests(TestCase):
+    def test_client_page_creates_and_lists_company_contact(self):
+        user = get_user_model().objects.create_superuser(
+            username="client-admin", password="test-password"
+        )
+        self.client.force_login(user)
+        response = self.client.post("/contacts/clients/", {
+            "client_type": "Company", "new_company": "Movit Limited",
+            "contact_person": "Marta Uwera", "designation": "Sales Manager",
+            "phone": "0700000001", "email": "marta@example.com", "credit_limit": "0",
+        })
+        self.assertRedirects(response, "/contacts/clients/")
+        page = self.client.get("/contacts/clients/?q=Marta")
+        self.assertContains(page, "Movit Limited")
+        self.assertContains(page, "Sales Manager")
+
+    def test_company_can_have_distinct_contacts_without_duplicate_company(self):
+        first = ClientForm(data={
+            "client_type": "Company", "new_company": "Movit Limited",
+            "contact_person": "Marta Uwera", "designation": "Sales Manager",
+            "phone": "0700000001", "email": "marta@example.com", "credit_limit": "0",
+        })
+        self.assertTrue(first.is_valid(), first.errors)
+        first_client = first.save()
+        second = ClientForm(data={
+            "client_type": "Company", "company": first_client.company_id,
+            "contact_person": "Shina Mutunda", "designation": "Procurement Officer",
+            "phone": "0700000002", "email": "marta@example.com", "credit_limit": "0",
+        })
+        self.assertTrue(second.is_valid(), second.errors)
+        second_client = second.save()
+        self.assertEqual(ClientCompany.objects.count(), 1)
+        self.assertEqual(first_client.name, "Movit Limited")
+        self.assertEqual(second_client.company, first_client.company)
+        self.assertIn("Shina Mutunda", str(second_client))
+
+        duplicate = ClientForm(data={
+            "client_type": "Company", "company": first_client.company_id,
+            "contact_person": "marta uwera", "designation": "Sales Manager",
+            "phone": "0700000003", "email": "other@example.com", "credit_limit": "0",
+        })
+        self.assertFalse(duplicate.is_valid())
+        self.assertIn("contact_person", duplicate.errors)
+        self.assertFalse(ClientForm(data={
+            "client_type": "Company", "new_company": "  MOVIT   LIMITED  ",
+            "contact_person": "Other", "designation": "Buyer",
+            "phone": "0700000004", "email": "other@example.com", "credit_limit": "0",
+        }).is_valid())
+
+    def test_individual_and_duplicate_email(self):
+        first = ClientForm(data={
+            "client_type": "Individual", "name": "Alex Buyer", "phone": "0700000005",
+            "email": "alex@example.com", "credit_limit": "0",
+        })
+        self.assertTrue(first.is_valid(), first.errors)
+        first.save()
+        duplicate = ClientForm(data={
+            "client_type": "Individual", "name": "Another Buyer", "phone": "0700000006",
+            "email": "ALEX@example.com", "credit_limit": "0",
+        })
+        self.assertFalse(duplicate.is_valid())
+        self.assertIn("email", duplicate.errors)
+
+    def test_api_rejects_duplicate_company_contact(self):
+        user = get_user_model().objects.create_superuser(
+            username="client-api-admin", password="test-password"
+        )
+        self.client.force_login(user)
+        company = ClientCompany.objects.create(name="Movit Limited")
+        Client.objects.create(
+            client_type=Client.TYPE_COMPANY, company=company,
+            contact_person="Marta Uwera", designation="Sales Manager",
+            phone="0700000001", email="marta@example.com",
+        )
+        response = self.client.post("/api/clients/", {
+            "client_type": "Company", "company": company.pk,
+            "name": "Movit Limited", "contact_person": "MARTA UWERA",
+            "designation": "Sales Manager", "phone": "0700000009",
+            "email": "new@example.com", "credit_limit": "0",
+        })
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(Client.objects.count(), 1)
+
+
+class WorkflowGuideTests(TestCase):
+    def test_workflow_describes_current_site_and_sales_process(self):
+        user = get_user_model().objects.create_superuser(
+            username="workflow-admin", password="test-password"
+        )
+        self.client.force_login(user)
+        response = self.client.get("/workflow/")
+        self.assertEqual(response.status_code, 200)
+        for text in (
+            "partition stores", "Stock Requests", "front store",
+            "Sell on credit", "contact person and designation",
+        ):
+            self.assertContains(response, text)
+        self.assertNotContains(response, "Click on the 'New Invoice' button")
+
+    def test_new_business_profile_does_not_use_previous_company_contact_details(self):
+        profile = BusinessProfile.objects.create()
+        self.assertEqual(profile.business_name, "Your Business")
+        for field in ("business_address", "business_phone", "business_email", "business_website"):
+            self.assertEqual(getattr(profile, field), "")
+        response = self.client.get("/login/")
+        self.assertNotContains(response, "gmiterralinkinfo@gmail.com")
+        self.assertNotContains(response, "www.gmi-terralink.com")
 
 
 class ThemeColorSettingsTests(TestCase):
@@ -1459,6 +1569,12 @@ class AdminSystemResetTests(TestCase):
         self.assertTrue(InventoryItem.objects.filter(pk=self.item.pk).exists())
 
     def test_confirmed_reset_clears_business_data_but_preserves_admins_and_settings(self):
+        company = ClientCompany.objects.create(name="Reset Company")
+        Client.objects.create(
+            client_type=Client.TYPE_COMPANY, company=company,
+            contact_person="Reset Contact", designation="Buyer",
+            phone="0700000099", email="reset-contact@example.com",
+        )
         self.client.force_login(self.admin_user)
         response = self.complete_reset()
         self.assertRedirects(response, "/admin/")
@@ -1475,6 +1591,7 @@ class AdminSystemResetTests(TestCase):
         audit = SystemResetAudit.objects.get()
         self.assertEqual(audit.actor_username, "reset-admin")
         self.assertEqual(audit.summary["records"]["InventoryItem"], 1)
+        self.assertEqual(audit.summary["records"]["ClientCompany"], 1)
         self.assertEqual(audit.summary["stock_units"], 10)
         self.assertEqual(audit.summary["non_admin_users"], 1)
         self.assertEqual(self.client.get("/admin/").status_code, 200)

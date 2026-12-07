@@ -8,14 +8,7 @@
     <h3>{% trans "Add Client" %}</h3>
     <form method="post">
       {% csrf_token %}
-      <div class="form-row">
-        <div><label class="form-label">{% trans "Name" %}</label>{{ form.name }}</div>
-        <div><label class="form-label">{% trans "Phone" %}</label>{{ form.phone }}</div>
-      </div>
-      <div class="form-row">
-        <div><label class="form-label">{% trans "Email" %}</label>{{ form.email }}</div>
-        <div><label class="form-label">{% trans "Credit Limit" %} ({{ currency_code }})</label>{{ form.credit_limit }}</div>
-      </div>
+      {% include "contacts/_client_fields.html" %}
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{% trans "Add Client" %}</button>
       </div>
@@ -25,11 +18,12 @@
   <div class="panel">
     <h3>{% trans "All Clients" %}</h3>
     <table>
-      <thead><tr><th>{% trans "Name" %}</th><th>{% trans "Phone" %}</th><th>{% trans "Email" %}</th><th>{% trans "Credit Limit" %}</th><th>{% trans "Outstanding" %}</th><th></th></tr></thead>
+      <thead><tr><th>{% trans "Client" %}</th><th>{% trans "Contact / designation" %}</th><th>{% trans "Phone" %}</th><th>{% trans "Email" %}</th><th>{% trans "Credit Limit" %}</th><th>{% trans "Outstanding" %}</th><th></th></tr></thead>
       <tbody>
         {% for c in clients %}
         <tr>
-          <td>{{ c.name }}</td>
+          <td>{{ c.name }}<br><small>{{ c.get_client_type_display }}</small></td>
+          <td>{% if c.client_type == "Company" %}{{ c.contact_person }}<br><small>{{ c.designation }}</small>{% else %}—{% endif %}</td>
           <td>{{ c.phone }}</td>
           <td>{{ c.email }}</td>
           <td>{{ currency_code }} {{ c.credit_limit|floatformat:0 }}</td>
@@ -37,7 +31,7 @@
           <td><a href="/contacts/clients/{{ c.pk }}/edit/" class="btn btn-secondary btn-sm">{% trans "Edit" %}</a></td>
         </tr>
         {% empty %}
-        <tr><td colspan="6">{% trans "No clients yet." %}</td></tr>
+        <tr><td colspan="7">{% trans "No clients yet." %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

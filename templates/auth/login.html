@@ -54,13 +54,13 @@
       </div>
     </main>
     <footer class="auth-footer">
-      <div>
+      {% if profile.business_address or profile.business_phone or profile.business_email or profile.business_website %}<div>
         <strong>{% trans "Contact" %}</strong>
         {% if profile.business_address %}<span>{{ profile.business_address|linebreaksbr }}</span>{% endif %}
         {% if profile.business_phone %}<span>{% trans "Tel" %}: {{ profile.business_phone }}</span>{% endif %}
         {% if profile.business_email %}<span>{% trans "Email" %}: <a href="mailto:{{ profile.business_email }}">{{ profile.business_email }}</a></span>{% endif %}
         {% if profile.business_website %}<span>{{ profile.business_website }}</span>{% endif %}
-      </div>
+      </div>{% endif %}
       <div>
         <strong>Powered by DEVTOWN TECHNOLOGIES</strong>
         <span>Contact +256703145493</span>

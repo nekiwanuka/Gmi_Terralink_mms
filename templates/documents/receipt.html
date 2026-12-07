@@ -41,6 +41,7 @@
       <div class="meta-card">
         <h4>{% trans "Received From" %}</h4>
         <p><strong>{{ client.name }}</strong></p>
+        {% if client.client_type == "Company" %}<p>{% trans "Contact" %}: {{ client.contact_person }} — {{ client.designation }}</p>{% endif %}
         {% if client.phone %}<p>{% trans "Tel" %}: {{ client.phone }}</p>{% endif %}
         {% if client.email %}<p>{% trans "Email" %}: {{ client.email }}</p>{% endif %}
       </div>

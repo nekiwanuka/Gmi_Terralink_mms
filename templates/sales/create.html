@@ -35,7 +35,7 @@
             <select name="client" id="pos-client" class="form-input">
               <option value="">{% trans "Walk-in customer" %}</option>
               {% for c in clients %}
-                <option value="{{ c.pk }}" {% if request.POST.client == c.pk|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>
+                <option value="{{ c.pk }}" {% if request.POST.client == c.pk|stringformat:'s' %}selected{% endif %}>{{ c }}</option>
               {% endfor %}
             </select>
             <small><a href="/contacts/clients/" target="_blank" rel="noopener">{% trans "Add a customer for credit" %} ↗</a></small>

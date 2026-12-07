@@ -1,74 +1,78 @@
 {% extends "base.html" %}
 {% load i18n %}
 
-{% block title %}{% trans "System Workflow" %} - {{ block.super }}{% endblock %}
+{% block title %}{% trans "Workflow & User Guide" %} - {{ block.super }}{% endblock %}
 
 {% block content %}
 <div class="page-header">
   <div>
-    <h2>{% trans "System Workflow & User Manual" %}</h2>
-    <p class="muted">{% trans "A guide to your business workspace, powered by DEVTOWN TECHNOLOGIES." %}</p>
+    <h2>{% trans "Workflow & User Guide" %}</h2>
+    <p class="muted">{% trans "A practical guide to everyday work in this business workspace. Available actions depend on your role and assigned sites." %}</p>
   </div>
 </div>
 
-<div class="panel form-panel">
-  <div style="padding: 20px; line-height: 1.6;">
-    
-    <h2>1. {% trans "Introduction" %}</h2>
-    <p>{% trans "This business management system brings inventory, sales, procurement, payroll, and operational activities together in one workspace." %}</p>
-
-    <h2 style="margin-top: 2em;">2. {% trans "Core Modules" %}</h2>
-    <p>{% trans "The system is divided into several core modules, each handling a specific business function:" %}</p>
-    <ul>
-      <li><strong>{% trans "Dashboard" %}:</strong> {% trans "Provides a high-level overview of the business with key performance indicators (KPIs)." %}</li>
-      <li><strong>{% trans "Inventory" %}:</strong> {% trans "Manage your products, stock levels, locations, and transfers." %}</li>
-      <li><strong>{% trans "Sales" %}:</strong> {% trans "Create and manage customer invoices, payments, and receipts." %}</li>
-      <li><strong>{% trans "Procurement" %}:</strong> {% trans "Manage supplier purchase orders and track incoming stock." %}</li>
-      <li><strong>{% trans "Mining" %}:</strong> {% trans "Record daily mining activities, including labor and equipment costs." %}</li>
-      <li><strong>{% trans "Payroll" %}:</strong> {% trans "Manage employee payroll, including deductions and allowances." %}</li>
-      <li><strong>{% trans "Contacts" %}:</strong> {% trans "Manage your clients and suppliers." %}</li>
-      <li><strong>{% trans "Reports" %}:</strong> {% trans "Generate various reports for sales, expenses, and inventory." %}</li>
-      <li><strong>{% trans "Settings" %}:</strong> {% trans "Configure your business profile, currency, and other system settings." %}</li>
-    </ul>
-
-    <h2 style="margin-top: 2em;">3. {% trans "Basic Workflows" %}</h2>
-    <p>{% trans "This section describes the basic steps for common tasks in the system." %}</p>
-
-    <h3 style="margin-top: 1.5em;">3.1. {% trans "Creating a Sale" %}</h3>
+<div class="grid">
+  <section class="panel" id="setup">
+    <h3>1. {% trans "Set up the business and stock locations" %}</h3>
     <ol>
-      <li><strong>{% trans "Navigate to Sales" %}:</strong> {% trans "From the sidebar, click on 'Sales' to go to the sales list page." %}</li>
-      <li><strong>{% trans "Create a New Invoice" %}:</strong> {% trans "Click on the 'New Invoice' button." %}</li>
-      <li><strong>{% trans "Select a Client" %}:</strong> {% trans "Choose an existing client or create a new one." %}</li>
-      <li><strong>{% trans "Add Items" %}:</strong> {% trans "Add items from your inventory to the invoice. Specify the quantity and price." %}</li>
-      <li><strong>{% trans "Save the Invoice" %}:</strong> {% trans "Once all the details are entered, save the invoice." %}</li>
-      <li><strong>{% trans "Record Payment" %}:</strong> {% trans "After the invoice is created, you can record a payment against it." %}</li>
+      <li>{% trans "An owner sets the business name, contact details, logo, currency and theme under Settings." %}</li>
+      <li>{% trans "Create a geographic location, then a site at that location. Add warehouses under the site." %}</li>
+      <li>{% trans "Inside a warehouse, use partition stores and optional shelves to identify the exact storage place. A site can also have a front store for customer sales." %}</li>
+      <li>{% trans "Assign users the roles and site access they need. Users should work only with locations and sites they are allowed to access." %}</li>
     </ol>
+    <p><a href="/inventory/locations/">{% trans "Open locations" %}</a> · <a href="/settings/">{% trans "Open settings" %}</a></p>
+  </section>
 
-    <h3 style="margin-top: 1.5em;">3.2. {% trans "Adding a New Inventory Item" %}</h3>
+  <section class="panel" id="stock">
+    <h3>2. {% trans "Add items and receive stock" %}</h3>
     <ol>
-      <li><strong>{% trans "Navigate to Inventory" %}:</strong> {% trans "From the sidebar, click on 'Inventory'." %}</li>
-      <li><strong>{% trans "Create a New Item" %}:</strong> {% trans "Click on the 'New Item' button." %}</li>
-      <li><strong>{% trans "Fill in Details" %}:</strong> {% trans "Provide the item name, category, cost price, selling price, and other relevant details." %}</li>
-      <li><strong>{% trans "Save the Item" %}:</strong> {% trans "Click 'Save' to add the new item to your inventory." %}</li>
+      <li>{% trans "Add an inventory item with its SKU, category, brand, unit, prices and optional image. Choose its warehouse, partition store or shelf when stocking it." %}</li>
+      <li>{% trans "For supplier purchases, create a purchase order with existing items or enter a new item manually. A new item has no on-hand stock until receipt." %}</li>
+      <li>{% trans "Receive the purchase order into the exact stock location. Check the Inventory Ledger and Movements for the resulting balance." %}</li>
     </ol>
+    <p><a href="/inventory/new/">{% trans "Open stocking form" %}</a> · <a href="/procurement/">{% trans "Open purchase orders" %}</a></p>
+  </section>
 
-    <h3 style="margin-top: 1.5em;">3.3. {% trans "Recording a Mining Entry" %}</h3>
+  <section class="panel" id="movement">
+    <h3>3. {% trans "Move stock and replenish the front store" %}</h3>
     <ol>
-      <li><strong>{% trans "Navigate to Mining" %}:</strong> {% trans "From the sidebar, click on 'Mining'." %}</li>
-      <li><strong>{% trans "Create a New Entry" %}:</strong> {% trans "Click on 'New Mining Entry'." %}</li>
-      <li><strong>{% trans "Enter Details" %}:</strong> {% trans "Fill in the details for the mining activity, including the date, site, and costs." %}</li>
-      <li><strong>{% trans "Save the Entry" %}:</strong> {% trans "Save the entry to record the mining activity." %}</li>
+      <li>{% trans "Use Warehouse Transfer for a move between storage places, warehouses, sites or geographic locations. Select the exact source holding the stock and the destination." %}</li>
+      <li>{% trans "Use Stock Requests when a site's front store needs stock from a warehouse. Choose the item, exact source, destination front store and quantity." %}</li>
+      <li>{% trans "An authorized warehouse user approves or rejects a request, then fulfills approved requests. Review the movement and remaining balance at the source and destination." %}</li>
+      <li>{% trans "Use Adjustments for a verified correction, not as a substitute for a transfer or stock request." %}</li>
     </ol>
+    <p><a href="/inventory/transfer/">{% trans "Open warehouse transfer" %}</a> · <a href="/inventory/requests/">{% trans "Open stock requests" %}</a></p>
+  </section>
 
-    <h2 style="margin-top: 2em;">4. {% trans "User Roles and Permissions" %}</h2>
-    <p>{% trans "The system has different user roles with specific permissions:" %}</p>
-    <ul>
-      <li><strong>{% trans "Admin" %}:</strong> {% trans "Has full access to all modules and settings." %}</li>
-      <li><strong>{% trans "Manager" %}:</strong> {% trans "Can access most modules but has limited access to system settings." %}</li>
-      <li><strong>{% trans "Staff" %}:</strong> {% trans "Has limited access, typically to the sales and inventory modules." %}</li>
-    </ul>
+  <section class="panel" id="clients">
+    <h3>4. {% trans "Record clients and suppliers" %}</h3>
+    <ol>
+      <li>{% trans "For an individual client, enter the person's details. For a company client, select an existing company or add a new one, then enter the contact person and designation." %}</li>
+      <li>{% trans "A company can have more than one contact account. Search the client list first and avoid entering the same company or contact twice." %}</li>
+      <li>{% trans "Record suppliers before creating purchase orders." %}</li>
+    </ol>
+    <p><a href="/contacts/clients/">{% trans "Open clients" %}</a> · <a href="/contacts/suppliers/">{% trans "Open suppliers" %}</a></p>
+  </section>
 
-    <p style="margin-top: 2em;"><em>{% trans "This is a basic overview of how to use the system. For more detailed information on specific features, please refer to the relevant sections of the application." %}</em></p>
-  </div>
+  <section class="panel" id="sales">
+    <h3>5. {% trans "Quote and sell from a site" %}</h3>
+    <ol>
+      <li>{% trans "For a quotation, select the selling site, client and items. Quote only quantities available in that site's front store." %}</li>
+      <li>{% trans "At the POS Terminal, select the site and client, then add items from its front-store stock. Check quantities and totals before checkout." %}</li>
+      <li>{% trans "Choose Pay now or Sell on credit. Credit sales need a named client and payment due date; the unpaid balance stays on the invoice until paid." %}</li>
+      <li>{% trans "When recording a Mobile Money or bank payment, enter its transaction ID. Review the sales history, invoice and receipt afterwards." %}</li>
+    </ol>
+    <p><a href="/quotations/">{% trans "Open quotations" %}</a> · <a href="/sales/new/">{% trans "Open POS Terminal" %}</a></p>
+  </section>
+
+  <section class="panel" id="review">
+    <h3>6. {% trans "Review and administer" %}</h3>
+    <ol>
+      <li>{% trans "Use Invoices & Receipts to follow payments and outstanding balances. Use Reports to review authorized business activity." %}</li>
+      <li>{% trans "Where enabled for your role, record expenses, payroll or production activity in their own modules." %}</li>
+      <li>{% trans "Only a system administrator can open the admin panel and run System Reset. Reset removes business records but preserves admin accounts, settings and a summary audit." %}</li>
+    </ol>
+    <p><a href="/billing/">{% trans "Open billing" %}</a> · <a href="/reports/">{% trans "Open reports" %}</a></p>
+  </section>
 </div>
 {% endblock %}
