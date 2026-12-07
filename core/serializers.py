@@ -7,6 +7,7 @@ from .models import (
     Client,
     Expense,
     InventoryItem,
+    Location,
     MiningEntry,
     PayrollEntry,
     Payment,
@@ -102,6 +103,7 @@ class SalesOrderLineSerializer(serializers.ModelSerializer):
 
 class SalesOrderSerializer(serializers.ModelSerializer):
     lines = SalesOrderLineSerializer(many=True, write_only=True)
+    front_store = serializers.PrimaryKeyRelatedField(queryset=Location.front_stores())
 
     class Meta:
         model = SalesOrder
@@ -109,6 +111,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "id",
             "code",
             "client",
+            "front_store",
             "estimated_delivery_date",
             "actual_delivery_date",
             "status",
@@ -151,6 +154,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
         try:
             return create_sales_order_with_invoice(
                 client=client,
+                front_store=validated_data["front_store"],
                 estimated_delivery_date=estimated_delivery_date,
                 allow_override=allow_override,
                 lines=parsed_lines,

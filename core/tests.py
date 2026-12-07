@@ -37,12 +37,46 @@ from .models import (
     deliver_sales_order,
     fulfill_stock_request,
     get_location_stock_quantity,
+    get_main_store,
+    get_main_warehouse,
     get_stock_quantity,
     record_stock_movement,
     receive_purchase_order,
     split_purchase_order_line,
     update_purchase_order_split_quantity,
 )
+
+
+class NoImplicitStockPlacesTests(TestCase):
+    def test_deleted_designated_store_and_warehouse_stay_deleted(self):
+        user = get_user_model().objects.create_superuser(
+            username="places-admin", password="secret",
+        )
+        self.client.force_login(user)
+        Location.objects.update(is_default_warehouse=False, is_default_store=False)
+        area = BusinessLocation.objects.create(name="Test Area", code="TST")
+        site = Site.objects.create(name="Test Site", code="TST", location=area)
+        warehouse = Location.objects.create(
+            name="Chosen Warehouse", code="TST-W01", kind=Location.KIND_WAREHOUSE,
+            site=site, geographic_location=area, is_default_warehouse=True,
+        )
+        store = Location.objects.create(
+            name="Chosen Store", code="TST-F01", kind=Location.KIND_STORE,
+            role=Location.ROLE_FRONT, site=site, geographic_location=area,
+            is_default_store=True,
+        )
+        for place in (store, warehouse):
+            response = self.client.post("/inventory/locations/", {
+                "action": "delete_location", "location_id": place.pk,
+            })
+            self.assertRedirects(response, "/inventory/locations/")
+            self.assertFalse(Location.objects.filter(pk=place.pk).exists())
+        count = Location.objects.count()
+        for path in ("/", "/inventory/", "/reports/", "/inventory/locations/"):
+            self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(Location.objects.count(), count)
+        self.assertIsNone(get_main_warehouse())
+        self.assertIsNone(get_main_store())
 
 
 class ClientContactTests(TestCase):
@@ -431,7 +465,8 @@ class StockHierarchyTests(TestCase):
 
     def test_request_rejects_mismatched_store_and_parent_without_direct_stock(self):
         other_warehouse = Location.objects.create(
-            name="Other", code="OTHER-WH", kind=Location.KIND_WAREHOUSE
+            name="Other", code="OTHER-WH", kind=Location.KIND_WAREHOUSE,
+            site=self.site, geographic_location=self.area,
         )
         response = self.client.post("/inventory/requests/new/", {
             "item": self.item.pk, "quantity": 10,
@@ -829,6 +864,7 @@ class StockHierarchyTests(TestCase):
             "/api/sales-orders/",
             data=json.dumps({
                 "client": buyer.pk,
+                "front_store": self.front.pk,
                 "allow_no_stock_override": True,
                 "is_credit_sale": True,
                 "credit_due_date": str(timezone.localdate()),

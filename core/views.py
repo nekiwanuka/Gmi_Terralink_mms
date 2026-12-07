@@ -8,6 +8,7 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -82,8 +83,6 @@ from .models import (
     fulfill_stock_request,
     generate_code,
     get_available_front_store_quantity,
-    get_main_store,
-    get_main_warehouse,
     get_stock_quantity,
     receive_purchase_order,
     record_stock_movement,
@@ -256,16 +255,18 @@ def _can_complete_notice_task(request, task):
 def _build_alerts():
     alerts = []
     currency_code = _get_profile().currency_code
-    warehouse = get_main_warehouse()
-    store = get_main_store()
+    has_warehouse = Location.objects.filter(kind=Location.KIND_WAREHOUSE).exists()
+    has_store = Location.front_stores().exists()
     for item in InventoryItem.objects.all():
-        warehouse_qty = get_stock_quantity(item, warehouse)
-        store_qty = get_stock_quantity(item, store)
-        if warehouse_qty <= item.reorder_level:
+        stock = StockLocation.objects.filter(item=item)
+        front_stock = Q(location__role=Location.ROLE_FRONT) | Q(location__parent__role=Location.ROLE_FRONT)
+        warehouse_qty = stock.exclude(front_stock).aggregate(total=Sum("quantity"))["total"] or 0
+        store_qty = stock.filter(front_stock).aggregate(total=Sum("quantity"))["total"] or 0
+        if has_warehouse and warehouse_qty <= item.reorder_level:
             alerts.append(
                 f"Warehouse low stock: {item.sku} — {warehouse_qty} available."
             )
-        if store_qty <= item.reorder_level:
+        if has_store and store_qty <= item.reorder_level:
             alerts.append(f"Storefront low stock: {item.sku} — {store_qty} available.")
         if item.status in (InventoryItem.STATUS_DAMAGED, InventoryItem.STATUS_EXPIRED):
             alerts.append(
@@ -446,18 +447,20 @@ def dashboard(request):
         supplier_dues += max(0, po_total - spent)
 
     items = InventoryItem.objects.all()
-    warehouse = get_main_warehouse()
-    store = get_main_store()
     out_of_stock = items.filter(stock_on_hand__lte=F("reserved_stock")).count()
     low_stock = [i for i in items if 0 < i.available_stock <= i.reorder_level]
     warehouse_stock = (
-        StockLocation.objects.filter(location=warehouse)
+        StockLocation.objects.exclude(
+            Q(location__role=Location.ROLE_FRONT) | Q(location__parent__role=Location.ROLE_FRONT)
+        )
         .aggregate(x=Sum("quantity"))
         .get("x")
         or 0
     )
     storefront_stock = (
-        StockLocation.objects.filter(location=store)
+        StockLocation.objects.filter(
+            Q(location__role=Location.ROLE_FRONT) | Q(location__parent__role=Location.ROLE_FRONT)
+        )
         .aggregate(x=Sum("quantity"))
         .get("x")
         or 0
@@ -1088,9 +1091,10 @@ def warehouse_receive(request, pk):
         ]
         try:
             warehouse_id = request.POST.get("destination_warehouse")
-            warehouse = (get_object_or_404(Location, pk=warehouse_id,
-                                           kind=Location.KIND_WAREHOUSE)
-                         if warehouse_id else get_main_warehouse())
+            if not warehouse_id:
+                raise ValidationError("Choose a destination warehouse.")
+            warehouse = get_object_or_404(Location, pk=warehouse_id,
+                                          kind=Location.KIND_WAREHOUSE)
             require_stock_place_access(request.user, warehouse)
             receive_purchase_order(po, line_updates, destination_warehouse=warehouse)
             messages.success(request, f"PO {po.code} received. Inventory updated.")
@@ -1120,10 +1124,6 @@ def inventory_list(request):
         items = items.filter(Q(name__icontains=q) | Q(sku__icontains=q)
                              | Q(barcode__icontains=q) | Q(category__icontains=q)
                              | Q(brand__name__icontains=q))
-    warehouse = (get_main_warehouse() if has_all_site_access(request.user) else
-                 accessible_stock_places(request.user).filter(kind=Location.KIND_WAREHOUSE).first())
-    store = (get_main_store() if has_all_site_access(request.user) else
-             accessible_stock_places(request.user).filter(role=Location.ROLE_FRONT).first())
     locations = list(accessible_stock_places(request.user).select_related(
         "parent", "parent__parent", "site").order_by("name"))
     location_paths = {location.pk: location.path for location in locations}
@@ -1158,8 +1158,12 @@ def inventory_list(request):
         for location in deepest_first:
             if location.parent_id:
                 totals[location.parent_id] = totals.get(location.parent_id, 0) + totals.get(location.pk, 0)
-        item.warehouse_qty = totals.get(warehouse.pk, 0) if warehouse else 0
-        item.store_qty = totals.get(store.pk, 0) if store else 0
+        item.store_qty = sum(
+            direct.get(location.pk, 0) for location in locations
+            if location.role == Location.ROLE_FRONT
+            or (location.parent and location.parent.role == Location.ROLE_FRONT)
+        )
+        item.warehouse_qty = item.stock_on_hand - item.store_qty
         item.location_balances = [
             {"path": location_paths[location.pk], "direct": direct.get(location.pk, 0),
              "quantity": totals.get(location.pk, 0)}
@@ -1168,7 +1172,7 @@ def inventory_list(request):
     return render(
         request,
         "inventory/list.html",
-        {"items": items, "q": q, "warehouse": warehouse, "store": store},
+        {"items": items, "q": q},
     )
 
 
@@ -1179,7 +1183,7 @@ def inventory_create(request):
         pk__in=Location.valid_stock_locations().values("pk"))
     if request.method == "POST" and form.is_valid():
         qty = form.cleaned_data.get("quantity_stocked") or 0
-        location = form.cleaned_data.get("warehouse_location") or get_main_warehouse()
+        location = form.cleaned_data.get("warehouse_location")
         if qty > 0:
             require_stock_place_access(request.user, location)
         item = form.save()
@@ -1216,7 +1220,7 @@ def inventory_edit(request, pk):
         pk__in=Location.valid_stock_locations().values("pk"))
     if request.method == "POST" and form.is_valid():
         qty = form.cleaned_data.get("quantity_stocked") or 0
-        location = form.cleaned_data.get("warehouse_location") or get_main_warehouse()
+        location = form.cleaned_data.get("warehouse_location")
         if qty > 0:
             require_stock_place_access(request.user, location)
         item = form.save()
@@ -1878,8 +1882,11 @@ def quotation_convert(request, pk):
                 if not front_store or str(front_store.pk) != store_id:
                     raise ValidationError("Use the quotation site's front store.")
             else:
-                front_store = (get_object_or_404(Location.front_stores().filter(site__in=accessible_sites(request.user)), pk=store_id)
-                               if store_id else get_main_store())
+                if not store_id:
+                    raise ValidationError("Select a front store for this sale.")
+                front_store = get_object_or_404(
+                    Location.front_stores().filter(site__in=accessible_sites(request.user)), pk=store_id,
+                )
             order = convert_quotation_to_sales_order(
                 quote,
                 allow_override=allow_override,
@@ -1958,17 +1965,19 @@ def reports_overview(request):
     inventory_valuation = sum(
         item.stock_on_hand * item.unit_cost for item in InventoryItem.objects.all()
     )
-    warehouse = get_main_warehouse()
-    store = get_main_store()
     warehouse_stock = list(
-        StockLocation.objects.filter(location=warehouse).select_related(
+        StockLocation.objects.exclude(
+            Q(location__role=Location.ROLE_FRONT) | Q(location__parent__role=Location.ROLE_FRONT)
+        ).select_related(
             "item", "location"
         )
     )
     for row in warehouse_stock:
         row.value = row.quantity * row.item.unit_cost
     storefront_stock = list(
-        StockLocation.objects.filter(location=store).select_related("item", "location")
+        StockLocation.objects.filter(
+            Q(location__role=Location.ROLE_FRONT) | Q(location__parent__role=Location.ROLE_FRONT)
+        ).select_related("item", "location")
     )
     low_stock_items = [
         item
@@ -2103,6 +2112,18 @@ def locations_list(request):
     if request.method == "POST":
         if not can_manage_place_structure(request.user):
             raise PermissionDenied("Only an Owner or Admin may manage locations and sites.")
+        if request.POST.get("action") == "delete_location":
+            location = get_object_or_404(Location, pk=request.POST.get("location_id"))
+            if location.children.exists() or location.stock_items.exists():
+                messages.error(request, "Move or remove child places and stock balances before deleting this stock place.")
+            else:
+                try:
+                    code = location.code
+                    location.delete()
+                    messages.success(request, f"Stock place {code} deleted.")
+                except (ProtectedError, IntegrityError):
+                    messages.error(request, "This stock place is linked to records and cannot be deleted.")
+            return redirect("locations_list")
         if request.POST.get("action") == "geographic_location":
             try:
                 name = (request.POST.get("name") or "").strip()
@@ -2455,8 +2476,6 @@ def stock_request_list(request):
 @role_required("Owner", "Sales", "Operations", "Warehouse")
 def stock_request_create(request):
     items = InventoryItem.objects.order_by("name")
-    if has_all_site_access(request.user):
-        get_main_store()
     locations = list(
         Location.valid_stock_locations().filter(site__in=accessible_sites(request.user))
         .select_related("parent")

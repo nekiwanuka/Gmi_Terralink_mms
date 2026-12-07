@@ -145,13 +145,15 @@ class InventoryItemForm(_StyledMixin, forms.ModelForm):
         self.fields["brand"].queryset = Brand.objects.order_by("name")
         self.fields["warehouse_location"].queryset = Location.valid_stock_locations().order_by("kind", "name")
         self.fields["warehouse_location"].label_from_instance = lambda location: location.path
-        self.fields["warehouse_location"].empty_label = _("Main Warehouse")
+        self.fields["warehouse_location"].empty_label = _("Select stock place")
         self.fields["supplier"].empty_label = _("No supplier selected")
         if self.instance and self.instance.pk:
             self.fields["quantity_stocked"].initial = 0
 
     def clean(self):
         cleaned = super().clean()
+        if (cleaned.get("quantity_stocked") or 0) > 0 and not cleaned.get("warehouse_location"):
+            self.add_error("warehouse_location", _("Select a stock place for the quantity stocked."))
         new_category = (cleaned.get("new_category") or "").strip()
         category = cleaned.get("category_ref")
         if new_category:

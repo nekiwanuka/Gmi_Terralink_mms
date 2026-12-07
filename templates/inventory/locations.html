@@ -49,9 +49,9 @@
   </form>
   {% endif %}
 </div>
-<div class="panel"><table><thead><tr><th>{% trans "Code" %}</th><th>{% trans "Site" %}</th><th>{% trans "Name" %}</th><th>{% trans "Type" %}</th></tr></thead><tbody>
-  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td>{{ loc.site.name }}</td><td>{% if can_manage_places %}<form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form>{% else %}{{ loc.name }}{% endif %}</td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td></tr>
-  {% empty %}<tr><td colspan="4" style="text-align:center;padding:20px">{% trans "No stock places yet." %}</td></tr>{% endfor %}
+<div class="panel"><table><thead><tr><th>{% trans "Code" %}</th><th>{% trans "Site" %}</th><th>{% trans "Name" %}</th><th>{% trans "Type" %}</th><th>{% trans "Actions" %}</th></tr></thead><tbody>
+  {% for loc in locations %}<tr><td><strong title="{{ loc.full_path }}">{{ loc.code }}</strong></td><td>{{ loc.site.name }}</td><td>{% if can_manage_places %}<form method="post" style="display:flex;gap:4px">{% csrf_token %}<input type="hidden" name="action" value="rename_location" /><input type="hidden" name="location_id" value="{{ loc.pk }}" /><input name="name" value="{{ loc.name }}" required /><button type="submit" class="btn btn-secondary btn-sm">{% trans "Rename" %}</button></form>{% else %}{{ loc.name }}{% endif %}</td><td>{% if loc.kind == 'Store' and loc.role == 'Front' %}{% trans "Front store" %}{% elif loc.kind == 'Store' %}{% trans "Partition store" %}{% else %}{{ loc.kind }}{% endif %}</td><td>{% if can_manage_places %}<form method="post" onsubmit="return confirm('{% trans 'Delete this stock place?' %}')">{% csrf_token %}<input type="hidden" name="action" value="delete_location"><input type="hidden" name="location_id" value="{{ loc.pk }}"><button type="submit" class="btn btn-danger btn-sm">{% trans "Delete" %}</button></form>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="5" style="text-align:center;padding:20px">{% trans "No stock places yet." %}</td></tr>{% endfor %}
 </tbody></table></div>
 <script>
 (() => {

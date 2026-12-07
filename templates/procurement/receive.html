@@ -10,6 +10,7 @@
   {% csrf_token %}
   <div><label class="form-label" for="destination-warehouse">{% trans "Receiving warehouse / site" %}</label>
     <select id="destination-warehouse" name="destination_warehouse" required>
+      <option value="">{% trans "Select warehouse" %}</option>
       {% for warehouse in warehouses %}<option value="{{ warehouse.pk }}">{{ warehouse.site.name }} / {{ warehouse.name }}</option>{% endfor %}
     </select>
   </div>

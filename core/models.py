@@ -821,8 +821,8 @@ def create_sales_order_with_invoice(
     is_credit_sale=False,
     credit_due_date=None,
 ):
-    store = front_store or get_main_store()
-    if store.kind != Location.KIND_STORE or store.role != Location.ROLE_FRONT:
+    store = front_store
+    if not store or store.kind != Location.KIND_STORE or store.role != Location.ROLE_FRONT:
         raise ValidationError("Select a front store for this sale.")
     normalized = {}
     for line in lines:
@@ -996,8 +996,8 @@ def receive_purchase_order(po, line_updates, destination_warehouse=None):
     po = PurchaseOrder.objects.select_for_update().get(pk=po.pk)
     if po.received_at:
         raise ValidationError("This purchase order has already been received.")
-    main_wh = destination_warehouse or get_main_warehouse()
-    if main_wh.kind != Location.KIND_WAREHOUSE:
+    main_wh = destination_warehouse
+    if not main_wh or main_wh.kind != Location.KIND_WAREHOUSE:
         raise ValidationError("Choose a warehouse for the receipt.")
     order_lines = {line.pk: line for line in po.lines.select_for_update().select_related("item")}
     if not order_lines:
@@ -1063,7 +1063,9 @@ def deliver_sales_order(order):
     if order.status == SalesOrder.STATUS_DELIVERED:
         return order
 
-    store = order.front_store or get_main_store()
+    store = order.front_store
+    if not store:
+        raise ValidationError("This order needs a front store before delivery.")
     for line in order.lines.select_related("item"):
         item = line.item
         store_qty = (
@@ -1420,7 +1422,7 @@ class Location(models.Model):
                 raise ValidationError({"kind": "Only a shelf can be inside a front store."})
             return
         if not self.site_id:
-            self.site = get_main_site()
+            raise ValidationError({"site": "Select a site for this stock place."})
         if self.geographic_location_id and self.geographic_location_id != self.site.location_id:
             raise ValidationError({"geographic_location": "Warehouse and site must be in the same location."})
         self.geographic_location_id = self.site.location_id
@@ -1592,52 +1594,18 @@ class StockMovement(TimeStampedModel):
 
 
 def get_main_site():
-    location, _ = BusinessLocation.objects.get_or_create(
-        code="MNS", defaults={"name": "Main Location"}
-    )
-    site, _ = Site.objects.get_or_create(
-        code="MNS", defaults={"name": "Main Site", "location": location}
-    )
-    return site
+    """Look up the legacy main site without creating a new one."""
+    return Site.objects.filter(code="MNS").first()
 
 
 def get_main_warehouse():
-    """Return the system's default warehouse, creating it on first call."""
-    existing = Location.objects.filter(is_default_warehouse=True).first()
-    if existing:
-        return existing
-    main_site = get_main_site()
-    loc, _ = Location.objects.get_or_create(
-        is_default_warehouse=True,
-        defaults={
-            "name": "Main Warehouse",
-            "code": "MAIN-WH",
-            "kind": Location.KIND_WAREHOUSE,
-            "site": main_site,
-            "geographic_location": main_site.location,
-        },
-    )
-    return loc
+    """Return an explicitly designated warehouse, if one still exists."""
+    return Location.objects.filter(is_default_warehouse=True).first()
 
 
 def get_main_store():
-    """Return the system's default selling store, creating it on first call."""
-    existing = Location.objects.filter(is_default_store=True).first()
-    if existing:
-        return existing
-    main_warehouse = get_main_warehouse()
-    loc, _ = Location.objects.get_or_create(
-        is_default_store=True,
-        defaults={
-            "name": "Front Store - Main",
-            "code": "MAIN-STORE",
-            "kind": Location.KIND_STORE,
-            "role": Location.ROLE_FRONT,
-            "site": main_warehouse.site,
-            "geographic_location": main_warehouse.geographic_location,
-        },
-    )
-    return loc
+    """Return an explicitly designated store, if one still exists."""
+    return Location.objects.filter(is_default_store=True).first()
 
 
 def get_location_stock_quantity(item, location):

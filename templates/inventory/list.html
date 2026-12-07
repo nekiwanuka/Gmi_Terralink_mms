@@ -23,7 +23,7 @@
   <thead>
     <tr>
       <th>{% trans "Product" %}</th><th>{% trans "Category" %}</th><th>{% trans "Brand" %}</th><th>{% trans "Supplier" %}</th><th>{% trans "Unit" %}</th>
-      <th>{% trans "Default warehouse" %}</th><th>{% trans "Default front store" %}</th><th>{% trans "Total physical stock" %}</th><th>{% trans "Status" %}</th>
+      <th>{% trans "Storage stock" %}</th><th>{% trans "Front-store stock" %}</th><th>{% trans "Total physical stock" %}</th><th>{% trans "Status" %}</th>
       <th>{% trans "Reorder" %}</th><th>{% trans "Cost" %}</th><th>{% trans "Price" %}</th>
       {% if "Owner" in user_roles or "Admin" in user_roles or "General Manager" in user_roles or "Warehouse" in user_roles or "Warehouse Manager" in user_roles %}<th></th>{% endif %}
     </tr>
@@ -49,9 +49,8 @@
       <td>{{ item.unit }}{% if item.pieces_per_unit %}<div class="muted">{{ item.pieces_per_unit }} {% trans "pieces per unit" %}</div>{% endif %}</td>
       <td>
         <strong>{{ item.warehouse_qty }}</strong>
-        <div class="muted">{{ warehouse.code }}</div>
       </td>
-      <td><strong>{{ item.store_qty }}</strong><div class="muted">{{ store.code }}</div></td>
+      <td><strong>{{ item.store_qty }}</strong></td>
       <td>{{ item.stock_on_hand }}</td>
       <td>
         <span class="badge {% if item.status == 'Available' and item.stock_status == 'In Stock' %}badge-green{% elif item.status == 'Available' and item.stock_status == 'Low Stock' %}badge-yellow{% else %}badge-red{% endif %}">

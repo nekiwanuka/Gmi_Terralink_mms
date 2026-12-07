@@ -53,7 +53,7 @@
   </div>
   <div class="form-row">
     <div><label class="form-label">{% trans "Reorder Level" %}</label>{{ form.reorder_level }}</div>
-    <div><label class="form-label">{% trans "Stock at warehouse / partition store / shelf" %}</label>{{ form.warehouse_location }}</div>
+    <div><label class="form-label">{% trans "Stock at warehouse / partition store / shelf" %}</label>{{ form.warehouse_location }}{% if form.warehouse_location.errors %}<span class="form-error">{{ form.warehouse_location.errors }}</span>{% endif %}</div>
     <div><label class="form-label">{% trans "Position note (optional)" %}</label>{{ form.warehouse_position }}</div>
   </div>
   <div class="form-row">
